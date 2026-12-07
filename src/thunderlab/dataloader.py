@@ -73,6 +73,11 @@ try:
     import matplotlib.pyplot as plt
 except ImportError:
     pass
+try:
+    import h5py
+    have_h5py = True
+except ImportError:
+    have_h5py = False
 
 from pathlib import Path
 from datetime import timedelta
@@ -1190,6 +1195,188 @@ def markers_container(filepath, poskey=default_container_poskeys,
                                      labelkey, descrkey)
 
 
+def check_hdf5(filepath):
+    """Check if file is a hdf5 file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Path of the file to check.
+    
+    Returns
+    -------
+    is_hdf5: bool
+        `True`, if `filepath` is a hdf5 file.
+    """
+    ext = Path(filepath).suffix
+    return ext.lower() in ('.h5', '.hdf5')
+
+
+def load_hdf5(filepath, datakey=None,
+              samplekey=default_container_samplekeys,
+              timekey=default_container_timekeys,
+              amplkey=default_container_amplkeys,
+              unitkey=default_container_unitkeys,
+              amax=1.0, unit='a.u.'):
+    """Load data from a hdf5 file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Path of the file to load.
+    datakey: None, str, or list of str
+        Name of the dataset holding the data.  If `None` take the
+        dataset that is an 2D array and has the largest number of
+        elements.
+    samplekey: str or list of str
+        Name of the attribute holding the sampling rate.
+    timekey: str or list of str
+        Name of the attribute holding sampling times.
+        If no sampling rate is available, the sampling rate is retrieved
+        from the sampling times.
+    amplkey: str
+        Name of the attribute holding the amplitude range of the data.
+    unitkey: str or list of str
+        Name of the attribute holding the unit of the data.
+    amax: None or float
+        If specified and no amplitude range has been found in the data
+        container, then this is the amplitude range of the data.
+    unit: None or str
+        If specified and no unit has been found in the data container,
+        then return this as the unit of the data.
+
+    Returns
+    -------
+    data: 2-D array of floats
+        All data traces as an 2-D numpy array, even for single channel data.
+        First dimension is time, second is channel.
+    rate: float
+        Sampling rate of the data in Hz.
+    unit: str
+        Unit of the data.
+    amax: float
+        Maximum amplitude of data range.
+
+    Raises
+    ------
+    ImportError
+        The h5py module is not installed.
+    ValueError:
+        Invalid key requested.
+    """
+    if not have_h5py:
+        raise ImportError
+    
+    # load data:
+    with h5py.File(filepath, 'r') as sf:
+        ## get list of all dataset names...
+        # get data array:
+        raw_data = np.array([])
+        """
+        if datakey:
+            # try data keys:
+            if not isinstance(datakey, (list, tuple, np.ndarray)):
+                datakey = (datakey,)
+            for dkey in datakey:
+                if dkey in lower_keys:
+                    raw_data = data_dict[lower_keys[dkey]]
+                    break
+            if len(raw_data) == 0:
+                raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available keys in container: {', '.join(lower_keys)}")
+        else:
+            # find largest 2D array:
+            for d in data_dict:
+                if hasattr(data_dict[d], 'shape'):
+                    if 1 <= len(data_dict[d].shape) <= 2 and \
+                       np.max(data_dict[d].shape) > np.max(raw_data.shape):
+                        raw_data = data_dict[d]
+        if len(raw_data) == 0:
+            raise ValueError('no data found in container')
+        # make 2D:
+        if len(raw_data.shape) == 1:
+            raw_data = raw_data.reshape(-1, 1)
+        # transpose if necessary:
+        if np.argmax(raw_data.shape) > 0:
+            raw_data = raw_data.T
+        # recode:
+        if raw_data.dtype == np.dtype('int16'):
+            data = raw_data.astype('float32')
+            data *= amax/2**15
+        elif raw_data.dtype == np.dtype('int32'):
+            data = raw_data.astype(float)
+            data *= amax/2**31
+        elif raw_data.dtype == np.dtype('int64'):
+            data = raw_data.astype(float)
+            data *= amax/2**63
+        else:
+            data = raw_data
+        """
+    return np.zeros(), 1, '', 1
+
+
+def metadata_hdf5(filepath):
+    """ Read meta-data of a hdf5 file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        A hdf5 file.
+
+    Returns
+    -------
+    metadata: nested dict
+        Nested dictionary with key-value pairs of the meta data.
+
+    Raises
+    ------
+    ImportError
+        The h5py module is not installed.
+    """
+    if not have_h5py:
+        raise ImportError
+    
+    return {}
+
+
+def markers_hdf5(filepath, poskey=default_container_poskeys,
+                 spankey=default_container_spankeys,
+                 labelkey=default_container_labelkeys,
+                 descrkey=default_container_descrkeys):
+    """ Read markers of a hdf5 file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        A hdf5 file.
+    poskey: str or list of str
+        Name of the dataset holding positions of markers.
+    spankey: str or list of str
+        Name of the dataset holding spans of markers.
+    labelkey: str or list of str
+        Name of the dateset holding labels of markers.
+    descrkey: str or list of str
+        Name of the dataset holding descriptions of markers.
+
+    Returns
+    -------
+    locs: 2-D array of ints
+        Marker positions (first column) and spans (second column)
+        for each marker (rows).
+    labels: 2-D array of string objects
+        Labels (first column) and texts (second column)
+        for each marker (rows).
+
+    Raises
+    ------
+    ImportError
+        The h5py module is not installed.
+    """
+    if not have_h5py:
+        raise ImportError
+    
+    return np.zeros(), np.zeros()
+
+    
 def check_raw(filepath):
     """Check if file is a raw file.
 
@@ -1338,6 +1525,7 @@ def load_audioio(filepath, verbose=0, gainkey=default_gain_keys, sep='.',
 data_loader_funcs = (
     ('relacs', check_relacs, load_relacs, metadata_relacs, None),
     ('fishgrid', check_fishgrid, load_fishgrid, metadata_fishgrid, markers_fishgrid),
+    ('hdf5', check_hdf5, load_hdf5, metadata_hdf5, markers_hdf5),
     ('container', check_container, load_container, metadata_container, markers_container),
     ('raw', check_raw, load_raw, None, None),
     ('audioio', None, load_audioio, metadata_audioio, markers_audioio),
