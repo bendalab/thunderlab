@@ -1311,7 +1311,7 @@ def load_hdf5(filepath, datakey=None,
                 datakey = (datakey,)
             for dkey in datakey:
                 for fkey, fname in zip(datakeys, datasets):
-                    if dkey in fkey:
+                    if dkey in fkey or dkey == fname.lower():
                         raw_data = sf[fname][:]
                         data_name = fname
                         break
@@ -1371,7 +1371,7 @@ def load_hdf5(filepath, datakey=None,
                 timekey = (timekey,)
             for tkey in timekey:
                 for fkey, fname in zip(datakeys, datasets):
-                    if tkey in fkey:
+                    if tkey in fkey or tkey == fname.lower():
                         time = sf[fname][:]
                         rate = 1.0/(time[1] - time[0])
                         break
@@ -2279,7 +2279,7 @@ class DataLoader(AudioLoader):
         """Load data from a raw file.
 
         Raw files just contain the data and absolutely no metadata, not
-        even the smapling rate, number of channels, etc.
+        even the sampling rate, number of channels, etc. 
         Supported file formats are:
 
         - raw files (*.raw)
