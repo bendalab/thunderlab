@@ -780,13 +780,16 @@ def markers_fishgrid(filepath):
 default_container_samplekeys = ['rate', 'fs', 'samplerate', 'samplingrate']
 """ Lower-case keys that specify a sampling rate in a data container. """
 
+default_container_intervalkeys = ['interval', 'sampleinterval', 'intervalo']
+""" Lower-case keys that specify a sampling interval in a data container. """
+
 default_container_timekeys = ['time', 'timescale']
 """ Lower-case keys that specify a time axis in a data container. """
 
 default_container_amplkeys = ['amax', 'ampl_max', 'ampl', 'amplitude']
 """ Lower-case keys that specify a maximum amplitude in a data container. """
 
-default_container_unitkeys = ['unit']
+default_container_unitkeys = ['unit', 'unidade']
 """ Lower-case keys that specify a unit in a data container. """
 
 default_container_metadatakeys = ['metadata', 'info']
@@ -830,6 +833,7 @@ def check_container(filepath):
 
 def extract_container_data(data_dict, datakey=None,
                            samplekey=default_container_samplekeys,
+                           intervalkey=default_container_intervalkeys,
                            timekey=default_container_timekeys,
                            amplkey=default_container_amplkeys,
                            unitkey=default_container_unitkeys,
@@ -846,6 +850,10 @@ def extract_container_data(data_dict, datakey=None,
         elements.
     samplekey: str or list of str
         Name of the variable holding the sampling rate.
+    intervalkey: str or list of str
+        Name of the variable holding the sampling interval.
+        If no sampling rate is available, the sampling rate is taken as
+        one over sampling interval.
     timekey: str or list of str
         Name of the variable holding sampling times.
         If no sampling rate is available, the sampling rate is retrieved
@@ -893,6 +901,11 @@ def extract_container_data(data_dict, datakey=None,
         if skey in lower_keys:
             rate = float(data_dict[lower_keys[skey]])
             break
+    if rate == 0.0:
+        for ikey in intervalkey:
+            if ikey in lower_keys:
+                rate = 1/float(data_dict[lower_keys[ikey]])
+                break
     if rate == 0.0:
         for tkey in timekey:
             if tkey in lower_keys:
@@ -953,6 +966,7 @@ def extract_container_data(data_dict, datakey=None,
 
 def load_container(filepath, datakey=None,
                    samplekey=default_container_samplekeys,
+                   intervalkey=default_container_intervalkeys,
                    timekey=default_container_timekeys,
                    amplkey=default_container_amplkeys,
                    unitkey=default_container_unitkeys,
@@ -975,6 +989,10 @@ def load_container(filepath, datakey=None,
         elements.
     samplekey: str or list of str
         Name of the variable holding the sampling rate.
+    intervalkey: str or list of str
+        Name of the variable holding the sampling interval.
+        If no sampling rate is available, the sampling rate is taken as
+        one over sampling interval.
     timekey: str or list of str
         Name of the variable holding sampling times.
         If no sampling rate is available, the sampling rate is retrieved
@@ -1019,7 +1037,7 @@ def load_container(filepath, datakey=None,
     elif ext == '.mat':
         from scipy.io import loadmat
         data_dict = loadmat(filepath, squeeze_me=True)
-    return extract_container_data(data_dict, datakey, samplekey,
+    return extract_container_data(data_dict, datakey, samplekey, intervalkey,
                                   timekey, amplkey, unitkey, amax, unit)
 
 
@@ -1214,6 +1232,7 @@ def check_hdf5(filepath):
 
 def load_hdf5(filepath, datakey=None,
               samplekey=default_container_samplekeys,
+              intervalkey=default_container_intervalkeys,
               timekey=default_container_timekeys,
               amplkey=default_container_amplkeys,
               unitkey=default_container_unitkeys,
@@ -1230,10 +1249,14 @@ def load_hdf5(filepath, datakey=None,
         elements.
     samplekey: str or list of str
         Name of the attribute holding the sampling rate.
+    intervalkey: str or list of str
+        Name of the attribute holding the sampling interval.
+        If no sampling rate is available, the sampling rate is taken as
+        one over sampling interval.
     timekey: str or list of str
         Name of the attribute holding sampling times.
-        If no sampling rate is available, the sampling rate is retrieved
-        from the sampling times.
+        If no sampling rate or interval is available,
+        the sampling rate is retrieved from the sampling times.
     amplkey: str
         Name of the attribute holding the amplitude range of the data.
     unitkey: str or list of str
@@ -1269,27 +1292,41 @@ def load_hdf5(filepath, datakey=None,
     
     # load data:
     with h5py.File(filepath, 'r') as sf:
-        ## get list of all dataset names...
+        # get list of all dataset names:
+        datasets = []
+        datakeys = []
+        
+        def collect(name):
+            if isinstance(sf[name], h5py.Dataset):
+                datasets.append(name)
+                datakeys.append(name.lower().split('/'))
+
+        sf.visit(collect)
         # get data array:
         raw_data = np.array([])
-        """
+        data_name = None
         if datakey:
             # try data keys:
             if not isinstance(datakey, (list, tuple, np.ndarray)):
                 datakey = (datakey,)
             for dkey in datakey:
-                if dkey in lower_keys:
-                    raw_data = data_dict[lower_keys[dkey]]
-                    break
+                for fkey, fname in zip(datakeys, datasets):
+                    if dkey in fkey:
+                        raw_data = sf[fname][:]
+                        data_name = fname
+                        break
             if len(raw_data) == 0:
-                raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available keys in container: {', '.join(lower_keys)}")
+                raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available datasets in hdf5 file: {', '.join(datasets)}")
         else:
             # find largest 2D array:
-            for d in data_dict:
-                if hasattr(data_dict[d], 'shape'):
-                    if 1 <= len(data_dict[d].shape) <= 2 and \
-                       np.max(data_dict[d].shape) > np.max(raw_data.shape):
-                        raw_data = data_dict[d]
+            dsizes = []
+            for d in datasets:
+                if 1 <= len(sf[d].shape) <= 2:
+                    dsizes.append(np.max(sf[d].shape))
+                else:
+                    dsizes.append(0)
+            data_name = datasets[np.argmax(dsizes)]
+            raw_data = sf[data_name][:]
         if len(raw_data) == 0:
             raise ValueError('no data found in container')
         # make 2D:
@@ -1310,8 +1347,51 @@ def load_hdf5(filepath, datakey=None,
             data *= amax/2**63
         else:
             data = raw_data
-        """
-    return np.zeros(), 1, '', 1
+        dname = data_name
+        lower_keys = []
+        rate = 0.0
+        while rate == 0.0:
+            lower_keys = {k.lower():k for k in sf[dname].attrs}
+            for skey in samplekey:
+                if skey in lower_keys:
+                    rate = float(sf[dname].attrs[lower_keys[skey]])
+                    break
+            for ikey in intervalkey:
+                if ikey in lower_keys:
+                    rate = 1/float(sf[dname].attrs[lower_keys[ikey]])
+                    break
+            hnames = dname.split('/')
+            if len(hnames) > 1:
+                dname = '/'.join(hnames[:-1])
+            else:
+                break
+        if rate == 0.0:
+            # try time keys:
+            if not isinstance(timekey, (list, tuple, np.ndarray)):
+                timekey = (timekey,)
+            for tkey in timekey:
+                for fkey, fname in zip(datakeys, datasets):
+                    if tkey in fkey:
+                        time = sf[fname][:]
+                        rate = 1.0/(time[1] - time[0])
+                        break
+            if rate == 0.0:
+                raise ValueError(f"invalid key(s) {', '.join(timekey)} for requesting time arrays! Available datasets in hdf5 file: {', '.join(datasets)}")
+        if rate == 0.0:
+            raise ValueError(f"invalid keys {', '.join(samplekey)} and {', '.join(intervalkey)} and {', '.join(timekey)} for requesting sampling rate, interval, or sampling times! Available attributes in container: {', '.join(lower_keys)}")
+        if not isinstance(amplkey, (list, tuple, np.ndarray)):
+            amplkey = (amplkey,)
+        for akey in amplkey:
+            if akey in lower_keys:
+                amax = float(sf[dname].attrs[lower_keys[akey]])
+                break
+        if not isinstance(unitkey, (list, tuple, np.ndarray)):
+            unitkey = (unitkey,)
+        for ukey in unitkey:
+            if ukey in lower_keys:
+                unit = sf[dname].attrs[lower_keys[ukey]]
+                break
+    return data, rate, unit, amax
 
 
 def metadata_hdf5(filepath):
@@ -2069,6 +2149,7 @@ class DataLoader(AudioLoader):
     def open_container(self, filepath, buffersize=10.0,
                        backsize=0.0, verbose=0, datakey=None,
                        samplekey=default_container_samplekeys,
+                       intervalkey=default_container_intervalkeys,
                        timekey=default_container_timekeys,
                        amplkey=default_container_amplkeys,
                        unitkey=default_container_unitkeys,
@@ -2102,6 +2183,10 @@ class DataLoader(AudioLoader):
             elements.
         samplekey: str or list of str
             Name of the variable holding the sampling rate.
+        intervalkey: str or list of str
+            Name of the variable holding the sampling interval.
+            If no sampling rate is available, the sampling rate is taken as
+            one over sampling interval.
         timekey: str or list of str
             Name of the variable holding sampling times.
             If no sampling rate is available, the sampling rate is retrieved
@@ -2150,7 +2235,7 @@ class DataLoader(AudioLoader):
         if self.verbose > 0:
             print(f'open_container("{filepath}")')
         self.buffer, self.rate, self.unit, amax = \
-            extract_container_data(data_dict, datakey, samplekey,
+            extract_container_data(data_dict, datakey, samplekey, intervalkey,
                                    timekey, amplkey, unitkey, amax, unit)
         self.filepath = filepath
         self.file_paths = [self.filepath]
