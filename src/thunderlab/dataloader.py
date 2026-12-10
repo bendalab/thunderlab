@@ -2067,7 +2067,7 @@ class DataLoader(AudioLoader):
         self.close = self._close_relacs
         self.load_audio_buffer = self._load_buffer_relacs
         if amax is None:
-            self.update_buffer(0, bufferframes)
+            self.update_buffer(0, self.bufferframes)
             a = np.max(np.abs(self.buffer))
             c = 10**(np.ceil(np.log10(a/10)))
             amax = 2*np.ceil(a/c)*c
@@ -2312,7 +2312,7 @@ class DataLoader(AudioLoader):
             If > 0 show detailed error/warning messages.
         datakey: None, str, or list of str
             Name of the variable holding the data.  If `None` take the
-            variable that is an 2D array and has the largest number of
+            variable that is an 1D or 2D array and has the largest number of
             elements.
         samplekey: str or list of str
             Name of the variable holding the sampling rate.
@@ -2322,8 +2322,8 @@ class DataLoader(AudioLoader):
             one over sampling interval.
         timekey: None, str or list of str
             Name of the variable holding sampling times.
-            If no sampling rate is available, the sampling rate is retrieved
-            from the sampling times.
+            If no sampling rate or interval is available,
+            the sampling rate is retrieved from the sampling times.
         amplkey: str or list of str
             Name of the variable holding the amplitude range of the data.
         unitkey: str or list of str
@@ -2413,7 +2413,6 @@ class DataLoader(AudioLoader):
                   timekey=None,
                   amplkey=default_container_amplkeys,
                   unitkey=default_container_unitkeys,
-                  metadatakey=default_container_metadatakeys,
                   poskey=default_container_poskeys,
                   spankey=default_container_spankeys,
                   labelkey=default_container_labelkeys,
@@ -2432,33 +2431,31 @@ class DataLoader(AudioLoader):
         verbose: int
             If > 0 show detailed error/warning messages.
         datakey: None, str, or list of str
-            Name of the variable holding the data.  If `None` take the
-            variable that is an 2D array and has the largest number of
+            Name of the dataset holding the data.  If `None` take the
+            dataset that is an 1D or 2D array and has the largest number of
             elements.
         samplekey: str or list of str
-            Name of the variable holding the sampling rate.
+            Name of the attribute holding the sampling rate.
         intervalkey: str or list of str
-            Name of the variable holding the sampling interval.
+            Name of the attribute holding the sampling interval.
             If no sampling rate is available, the sampling rate is taken as
             one over sampling interval.
         timekey: None, str or list of str
-            Name of the variable holding sampling times.
-            If no sampling rate is available, the sampling rate is retrieved
-            from the sampling times.
+            Name of the dataset holding sampling times.
+            If no sampling rate or interval is available,
+            the sampling rate is retrieved from the sampling times.
         amplkey: str or list of str
-            Name of the variable holding the amplitude range of the data.
+            Name of the attribute holding the amplitude range of the data.
         unitkey: str or list of str
-            Name of the variable holding the unit of the data.
-        metadatakey: str or list of str
-            Name of the variable holding the metadata.
+            Name of the attribute holding the unit of the data.
         poskey: str or list of str
-            Name of the variable holding positions of markers.
+            Name of the dataset holding positions of markers.
         spankey: str or list of str
-            Name of the variable holding spans of markers.
+            Name of the dataset holding spans of markers.
         labelkey: str or list of str
-            Name of the variable holding labels of markers.
+            Name of the dataset holding labels of markers.
         descrkey: str or list of str
-            Name of the variable holding descriptions of markers.
+            Name of the dataset holding descriptions of markers.
         amax: None or float
             If specified and no amplitude range has been found in the
             hdf5 file, then this is the amplitude range of the data.
@@ -2472,30 +2469,37 @@ class DataLoader(AudioLoader):
             Invalid key requested.
         """
         self.verbose = verbose
-        """
         filepath = Path(filepath)
         if self.verbose > 0:
             print(f'open_hdf5("{filepath}")')
-        self.buffer, self.rate, self.unit, amax = \
-            extract_hdf5_data(data_dict, datakey, samplekey, intervalkey,
-                                   timekey, amplkey, unitkey, amax, unit)
+        self.sf, self.dname, self.dbuffer, self.rate, self.unit, amax = \
+            extract_hdf5_data(filepath, datakey, samplekey, intervalkey,
+                              timekey, amplkey, unitkey, amax, unit)
         self.filepath = filepath
         self.file_paths = [self.filepath]
         self.file_indices = [0]
-        self.channels = self.buffer.shape[1]
-        self.frames = self.buffer.shape[0]
-        self.shape = self.buffer.shape
-        self.ndim = self.buffer.ndim
-        self.size = self.buffer.size
-        self.encoding = self.numpy_encodings[self.buffer.dtype]
-        self.ampl_min = -amax
-        self.ampl_max = +amax
+        self.onedim = self.dbuffer.ndim == 1
+        self.chancol = np.argmin(raw_data.shape) if not self.onedim else None
+        self.channels = 1 if self.onedim else self.dbuffer.shape[self.chancol]
+        self.frames = self.dbuffer.shape[1] if self.chancol == 1 else self.dbuffer.shape[0]
+        self.shape = (self.frames, self.channels)
+        self.ndim = 2
+        self.size = self.dbuffer.size
+        self.encoding = self.numpy_encodings[self.dbuffer.dtype]
         self.offset = 0
         self.buffer_changed = np.zeros(self.channels, dtype=bool)
         self.bufferframes = self.frames
         self.backsize = 0
         self.close = self._close_hdf5
         self.load_audio_buffer = self._load_buffer_hdf5
+        if amax is None:
+            self.update_buffer(0, self.bufferframes)
+            a = np.max(np.abs(self.buffer))
+            c = 10**(np.ceil(np.log10(a/10)))
+            amax = 2*np.ceil(a/c)*c
+        self.ampl_min = -amax
+        self.ampl_max = +amax
+        """
         self._metadata = extract_hdf5_metadata(data_dict, metadatakey)
         self._load_metadata = None
         self._locs, self._labels = extract_hdf5_markers(data_dict,
@@ -2507,12 +2511,33 @@ class DataLoader(AudioLoader):
         """
         
     def _close_hdf5(self):
-        """Close hdf5. """
-        pass
+        """Close hdf5 file. """
+        if not self.sf is None:
+            self.sf.close()
+        self.sf = None
 
     def _load_buffer_hdf5(self, r_offset, r_size, buffer):
-        """Load new data from hdf5."""
-        buffer[:, :] = self.buffer[r_offset:r_offset + r_size, :]
+        """Load new data from hdf5 file."""
+        if self.onedim:
+            buffer[:, 0] = self.dbuffer[r_offset:r_offset + r_size]
+        elif self.chancol == 1:
+            buffer[:, :] = self.dbuffer[r_offset:r_offset + r_size, :]
+        else:
+            buffer[:, :] = self.dbuffer[:, r_offset:r_offset + r_size, :].T
+        """
+        # recode:
+        if raw_data.dtype == np.dtype('int16'):
+            data = raw_data.astype('float32')
+            data *= amax/2**15
+        elif raw_data.dtype == np.dtype('int32'):
+            data = raw_data.astype(float)
+            data *= amax/2**31
+        elif raw_data.dtype == np.dtype('int64'):
+            data = raw_data.astype(float)
+            data *= amax/2**63
+        else:
+            data = raw_data
+        """
 
 
     # raw data interface:
@@ -2586,7 +2611,7 @@ class DataLoader(AudioLoader):
         self.close = self._close_raw
         self.load_audio_buffer = self._load_buffer_raw
         if amax is None:
-            self.update_buffer(0, bufferframes)
+            self.update_buffer(0, self.bufferframes)
             a = np.max(np.abs(self.buffer))
             c = 10**(np.ceil(np.log10(a/10)))
             amax = 2*np.ceil(a/c)*c
@@ -2991,6 +3016,7 @@ class DataLoader(AudioLoader):
         data_open_funcs = (
             ('relacs', check_relacs, self.open_relacs, 1),
             ('fishgrid', check_fishgrid, self.open_fishgrid, 1),
+            ('hdf5', check_hdf5, self.open_hdf5, 1),
             ('container', check_container, self.open_container, 1),
             ('raw', check_raw, self.open_raw, 1),
             ('audioio', None, self.open_audioio, 0),
