@@ -76,26 +76,26 @@ def check_random_reading(data, full_data):
     ntests = 1000
     step = int(len(data)/ntests)
     success = -1
-    print('  check random single frame access...')
+    print('    check random single frame access...')
     for inx in np.random.randint(0, len(full_data), ntests):
         if np.any(np.abs(full_data[inx] - data[inx]) > tolerance):
             print(inx, full_data[inx] - data[inx])
             success = inx
             break
     assert success < 0, 'single random frame access failed at index %d' % (success)
-    print('  check random frame slice access...')
+    print('    check random frame slice access...')
     for inx in np.random.randint(0, len(full_data)-nframes, ntests):
         if np.any(np.abs(full_data[inx:inx+nframes] - data[inx:inx+nframes]) > tolerance):
             success = inx
             break
     assert success < 0, 'random frame slice access failed at index %d' % (success)
-    print('  check forward slice access...')
+    print('    check forward slice access...')
     for inx in range(0, len(full_data)-nframes, step):
         if np.any(np.abs(full_data[inx:inx+nframes] - data[inx:inx+nframes]) > tolerance):
             success = inx
             break
     assert success < 0, 'frame slice access forward failed at index %d' % (success)
-    print('  check backward slice access...')
+    print('    check backward slice access...')
     for inx in range(len(full_data)-nframes, 0, -step):
         if np.any(np.abs(full_data[inx:inx+nframes] - data[inx:inx+nframes]) > tolerance):
             success = inx
@@ -105,10 +105,10 @@ def check_random_reading(data, full_data):
 
 def check_reading(filename, data, **kwargs):
     # load full data:
-    full_data, rate, unit, rmax = dl.load_data(filename, **kwargs)
-    tolerance = rmax*2.0**(-15)
+    full_data, rate, unit, amax = dl.load_data(filename, **kwargs)
+    tolerance = amax*2.0**(-15)
     assert np.all(data.shape == full_data.shape), 'full load failed: shape'
-    assert np.all(np.abs(data - full_data)<tolerance), 'full load failed: data'
+    assert np.all(np.abs(data - full_data) < tolerance), 'full load failed: data'
     check_random_reading(dl.DataLoader(filename, **kwargs), data)
 
     
@@ -118,13 +118,21 @@ def test_container():
     locs, labels = generate_markers(len(data))
     # pickle:
     print('pickle:')
-    for encoding in dw.encodings_pickle():
+    for encoding in reversed(dw.encodings_pickle()):
         print(f'  encoding {encoding}:')
         filename = dw.write_pickle('test', data, rate, amax, 'mV', info,
                                    locs, labels, encoding=encoding)
         check_reading(filename, data)
         md = dl.metadata(filename)
         assert info == md, 'pickle metadata'
+        filename.unlink()
+    for rm in ['rate', 'interval', 'time']:
+        print(f'  ratemode {rm}')
+        filename = dw.write_pickle('test', data, rate, amax, 'mV', info,
+                                   locs, labels, ratemode=rm)
+        full_data, frate, funit, famax = dl.load_data(filename)
+        assert np.all(full_data.shape == data.shape), 'pickle ratemode shape'
+        assert frate == rate, 'pickle ratemode rate'
         filename.unlink()
     filename = dw.write_data('test', data, rate, amax, 'mV', info,
                              locs, labels, format='pkl')
@@ -159,6 +167,14 @@ def test_container():
         md = dl.metadata(filename)
         assert info == md, 'numpy metadata'
         filename.unlink()
+    for rm in ['rate', 'interval', 'time']:
+        print(f'  ratemode {rm}')
+        filename = dw.write_numpy('test', data, rate, amax, 'mV', info,
+                                   locs, labels, ratemode=rm)
+        full_data, frate, funit, famax = dl.load_data(filename)
+        assert np.all(full_data.shape == data.shape), 'numpy ratemode shape'
+        assert frate == rate, 'numpy ratemode rate'
+        filename.unlink()
     filename = dw.write_data('test', data, rate, amax, 'mV',
                              info, locs, labels, format='npz')
     full_data, rate, unit, rmax = dl.load_data(filename)
@@ -191,6 +207,14 @@ def test_container():
         check_reading(filename, data)
         md = dl.metadata(filename)
         assert info == md, 'mat metadata'
+        filename.unlink()
+    for rm in ['rate', 'interval', 'time']:
+        print(f'  ratemode {rm}')
+        filename = dw.write_mat('test', data, rate, amax, 'mV', info,
+                                locs, labels, ratemode=rm)
+        full_data, frate, funit, famax = dl.load_data(filename)
+        assert np.all(full_data.shape == data.shape), 'mat ratemode shape'
+        assert frate == rate, 'mat ratemode rate'
         filename.unlink()
     filename = dw.write_data('test', data, rate, amax, 'mV',
                              info, locs, labels, format='mat')

@@ -494,7 +494,7 @@ def encodings_pickle(format=None):
     
 def write_pickle(filepath, data, rate, amax=1.0, unit=None,
                  metadata=None, locs=None, labels=None, format=None,
-                 encoding=None):
+                 encoding=None, ratemode='rate'):
     """Write data into python pickle file.
     
     Documentation
@@ -530,6 +530,9 @@ def write_pickle(filepath, data, rate, amax=1.0, unit=None,
         File format, only None or 'PKL' are supported.
     encoding: str or None
         Encoding of the data.
+    ratemode: "rate", "interval", or "time"
+        How to store timing information: "rate" stores the sampling rate,
+        "interval" stores the sampling interval, and "time" stores a full time array.
 
     Returns
     -------
@@ -559,7 +562,15 @@ def write_pickle(filepath, data, rate, amax=1.0, unit=None,
     if not encoding in encodings_pickle(format):
         raise ValueError(f'file encoding {encoding} not supported by pickle file format')
     buffer = recode_array(data, amax, encoding)
-    ddict = dict(data=buffer, rate=rate)
+    ddict = dict(data=buffer)
+    if ratemode == 'rate':
+        ddict['rate'] = rate
+    elif ratemode == 'interval':
+        ddict['interval'] = 1/rate
+    elif ratemode == 'time':
+        ddict['time'] = np.arange(len(data))/rate
+    else:
+        raise ValueError('invalid ratemode')
     ddict['amax'] = amax
     if unit:
         ddict['unit'] = unit
@@ -640,7 +651,7 @@ def encodings_numpy(format=None):
 
 def write_numpy(filepath, data, rate, amax=1.0, unit=None,
                 metadata=None, locs=None, labels=None, format=None,
-                encoding=None):
+                encoding=None, ratemode='rate'):
     """Write data into numpy npz file.
     
     Documentation
@@ -677,6 +688,9 @@ def write_numpy(filepath, data, rate, amax=1.0, unit=None,
         File format, only None or 'NPZ' are supported.
     encoding: str or None
         Encoding of the data.
+    ratemode: "rate", "interval", or "time"
+        How to store timing information: "rate" stores the sampling rate,
+        "interval" stores the sampling interval, and "time" stores a full time array.
 
     Returns
     -------
@@ -706,7 +720,15 @@ def write_numpy(filepath, data, rate, amax=1.0, unit=None,
     if not encoding in encodings_numpy(format):
         raise ValueError(f'file encoding {encoding} not supported by numpy file format')
     buffer = recode_array(data, amax, encoding)
-    ddict = dict(data=buffer, rate=rate)
+    ddict = dict(data=buffer)
+    if ratemode == 'rate':
+        ddict['rate'] = rate
+    elif ratemode == 'interval':
+        ddict['interval'] = 1/rate
+    elif ratemode == 'time':
+        ddict['time'] = np.arange(len(data))/rate
+    else:
+        raise ValueError('invalid ratemode')
     ddict['amax'] = amax
     if unit:
         ddict['unit'] = unit
@@ -770,7 +792,7 @@ def encodings_mat(format=None):
 
 def write_mat(filepath, data, rate, amax=1.0, unit=None,
               metadata=None, locs=None, labels=None, format=None,
-              encoding=None):
+              encoding=None, ratemode='rate'):
     """Write data into matlab file.
     
     Documentation
@@ -806,6 +828,9 @@ def write_mat(filepath, data, rate, amax=1.0, unit=None,
         File format, only None or 'MAT' are supported.
     encoding: str or None
         Encoding of the data.
+    ratemode: "rate", "interval", or "time"
+        How to store timing information: "rate" stores the sampling rate,
+        "interval" stores the sampling interval, and "time" stores a full time array.
 
     Returns
     -------
@@ -835,7 +860,15 @@ def write_mat(filepath, data, rate, amax=1.0, unit=None,
     if not encoding in encodings_mat(format):
         raise ValueError(f'file encoding {encoding} not supported by matlab file format')
     buffer = recode_array(data, amax, encoding)
-    ddict = dict(data=buffer, rate=rate)
+    ddict = dict(data=buffer)
+    if ratemode == 'rate':
+        ddict['rate'] = rate
+    elif ratemode == 'interval':
+        ddict['interval'] = 1/rate
+    elif ratemode == 'time':
+        ddict['time'] = np.arange(len(data))/rate
+    else:
+        raise ValueError('invalid ratemode')
     ddict['amax'] = amax
     if unit:
         ddict['unit'] = unit
