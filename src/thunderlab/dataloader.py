@@ -336,7 +336,7 @@ def relacs_trace_files(filepath):
     return trace_filepaths
 
         
-def load_relacs(filepath, amax=1.0):
+def load_relacs(filepath, amax=None):
     """Load traces that have been recorded with relacs (https://github.com/relacs/relacs).
 
     Parameters
@@ -356,7 +356,7 @@ def load_relacs(filepath, amax=1.0):
     unit: str
         Unit of the data
     amax: float
-        Maximum amplitude of data range.
+        If specified, maximum amplitude of data range.
 
     Raises
     ------
@@ -369,7 +369,7 @@ def load_relacs(filepath, amax=1.0):
     """
     trace_filepaths = relacs_trace_files(filepath)
     if len(trace_filepaths) == 0:
-        raise FileNotFoundError(f'no relacs files found')
+        raise FileNotFoundError(f'no relacs files found for {filepath}')
     # load trace*.raw files:
     nchannels = len(trace_filepaths)
     data = None
@@ -397,6 +397,11 @@ def load_relacs(filepath, amax=1.0):
             unit = us
         elif us != unit:
             raise ValueError('unit of traces differ')
+    # maximum amplitude:
+    if amax is None:
+        a = np.max(np.abs(data[:100000,:]))
+        c = 10**(np.ceil(np.log10(a/10)))
+        amax = 2*np.ceil(a/c)*c
     return data, rate, unit, amax
 
 
@@ -577,7 +582,7 @@ def load_fishgrid(filepath):
     """
     trace_filepaths = fishgrid_trace_files(filepath)
     if len(trace_filepaths) == 0:
-        raise FileNotFoundError(f'no fishgrid files found')
+        raise FileNotFoundError(f'no fishgrid files found for {filepath}')
     md = metadata_fishgrid(filepath)
     grids = fishgrid_grids(md)
     grid_sizes = [r*c for r, c in grids]
@@ -837,7 +842,7 @@ def extract_container_data(data_dict, datakey=None,
                            timekey=None,
                            amplkey=default_container_amplkeys,
                            unitkey=default_container_unitkeys,
-                           amax=1.0, unit='a.u.'):
+                           amax=None, unit='a.u.'):
     """Extract data from dictionary loaded from a container file.
 
     Parameters
@@ -889,6 +894,8 @@ def extract_container_data(data_dict, datakey=None,
     # extract format data:
     if not isinstance(samplekey, (list, tuple, np.ndarray)):
         samplekey = (samplekey,)
+    if not isinstance(intervalkey, (list, tuple, np.ndarray)):
+        samplekey = (intervalkey,)
     if not isinstance(timekey, (list, tuple, np.ndarray)) and timekey is not None:
         timekey = (timekey,)
     if not isinstance(amplkey, (list, tuple, np.ndarray)):
@@ -938,6 +945,11 @@ def extract_container_data(data_dict, datakey=None,
     # transpose if necessary:
     if np.argmax(raw_data.shape) > 0:
         raw_data = raw_data.T
+    # maximum amplitude:
+    if amax is None:
+        a = np.max(np.abs(raw_data))
+        c = 10**(np.ceil(np.log10(a/10)))
+        amax = 2*np.ceil(a/c)*c
     # recode:
     if raw_data.dtype == np.dtype('int16'):
         data = raw_data.astype('float32')
@@ -988,7 +1000,7 @@ def load_container(filepath, datakey=None,
                    timekey=None,
                    amplkey=default_container_amplkeys,
                    unitkey=default_container_unitkeys,
-                   amax=1.0, unit='a.u.'):
+                   amax=None, unit='a.u.'):
     """Load data from a generic container file.
 
     Supported file formats are:
@@ -1248,13 +1260,182 @@ def check_hdf5(filepath):
     return ext.lower() in ('.h5', '.hdf5')
 
 
+def extract_hdf5_data(filepath, datakey=None,
+                      samplekey=default_container_samplekeys,
+                      intervalkey=default_container_intervalkeys,
+                      timekey=None,
+                      amplkey=default_container_amplkeys,
+                      unitkey=default_container_unitkeys,
+                      amax=None, unit='a.u.'):
+    """Extract data from a hdf5 file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Path of the file to load.
+    datakey: None, str, or list of str
+        Name of the dataset holding the data.  If `None` take the
+        dataset that is an 2D array and has the largest number of
+        elements.
+    samplekey: str or list of str
+        Name of the attribute holding the sampling rate.
+    intervalkey: str or list of str
+        Name of the attribute holding the sampling interval.
+        If no sampling rate is available, the sampling rate is taken as
+        one over sampling interval.
+    timekey: None, str or list of str
+        Name of the attribute holding sampling times.
+        If no sampling rate or interval is available,
+        the sampling rate is retrieved from the sampling times.
+    amplkey: str
+        Name of the attribute holding the amplitude range of the data.
+    unitkey: str or list of str
+        Name of the attribute holding the unit of the data.
+    amax: None or float
+        If specified and no amplitude range has been found in the data
+        container, then this is the amplitude range of the data.
+    unit: None or str
+        If specified and no unit has been found in the data container,
+        then return this as the unit of the data.
+
+    Returns
+    -------
+    data: 2-D array of floats
+        All data traces as an 2-D numpy array, even for single channel data.
+        First dimension is time, second is channel.
+    rate: float
+        Sampling rate of the data in Hz.
+    unit: str
+        Unit of the data.
+    amax: float
+        Maximum amplitude of data range.
+
+    Raises
+    ------
+    ImportError
+        The h5py module is not installed.
+    FileNotFoundError:
+        Invalid or non existing hdf5 files.
+    ValueError:
+        Invalid key requested.
+    """
+    if not have_h5py:
+        raise ImportError
+    
+    if not isinstance(samplekey, (list, tuple, np.ndarray)):
+        samplekey = (samplekey,)
+    if not isinstance(intervalkey, (list, tuple, np.ndarray)):
+        samplekey = (intervalkey,)
+    if not isinstance(timekey, (list, tuple, np.ndarray)) and timekey is not None:
+        timekey = (timekey,)
+    if not isinstance(amplkey, (list, tuple, np.ndarray)):
+        amplkey = (amplkey,)
+    if not isinstance(unitkey, (list, tuple, np.ndarray)):
+        unitkey = (unitkey,)
+    # load data:
+    sf = h5py.File(filepath, 'r')
+    # get list of all dataset names:
+    datasets = []
+    datakeys = []
+
+    def collect(name):
+        if isinstance(sf[name], h5py.Dataset):
+            datasets.append(name)
+            datakeys.append(name.lower().split('/'))
+
+    sf.visit(collect)
+    # get data array:
+    raw_data = np.array([])
+    data_name = None
+    if datakey:
+        if not isinstance(datakey, (list, tuple, np.ndarray)):
+            datakey = (datakey,)
+        # try data keys:
+        for dkey in datakey:
+            for fkey, fname in zip(datakeys, datasets):
+                if dkey in fkey or dkey == fname.lower():
+                    raw_data = sf[fname]
+                    data_name = fname
+                    break
+        if len(raw_data) == 0:
+            raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available datasets in hdf5 file: {', '.join(datasets)}")
+    else:
+        # find largest 2D array:
+        dsizes = []
+        for d in datasets:
+            if 1 <= len(sf[d].shape) <= 2 and \
+               np.issubdtype(sf[d].dtype, np.number) and \
+               (sf[d].ndim >= 2 or np.any(np.diff(sf[d][:100000]) <= 0)):
+                dsizes.append(np.max(sf[d].shape))
+            else:
+                dsizes.append(0)
+        data_name = datasets[np.argmax(dsizes)]
+        raw_data = sf[data_name]
+    if len(raw_data) == 0:
+        raise ValueError('no data found in container')
+    # get samplerate:
+    dname = data_name
+    group = sf[dname]
+    lower_keys = []
+    rate = 0.0
+    while True:
+        lower_keys = {k.lower():k for k in group.attrs}
+        for skey in samplekey:
+            if skey in lower_keys:
+                rate = float(group.attrs[lower_keys[skey]])
+                break
+        if rate == 0.0:
+            for ikey in intervalkey:
+                if ikey in lower_keys:
+                    rate = 1/float(group.attrs[lower_keys[ikey]])
+                    break
+        if rate == 0.0:
+            if timekey:
+                for tkey in timekey:
+                    if tkey in lower_keys:
+                        time = group[lower_keys[ikey]]
+                        rate = 1.0/(time[1] - time[0])
+                        break
+            elif isinstance(group, h5py.Group):
+                for k in group:
+                    if k != data_name and \
+                       isinstance(group[k], h5py.Dataset) and \
+                       group[k].ndim == 1 and group[k].shape[0] == len(raw_data) and \
+                       np.issubdtype(group[k].dtype, np.number) and \
+                       np.all(np.diff(group[k][:100000]) > 0):
+                        time = group[k]
+                        rate = 1.0/(time[1] - time[0])
+                        break
+        if rate > 0.0:
+            break
+        hnames = dname.split('/')
+        if len(hnames) > 1:
+            dname = '/'.join(hnames[:-1])
+            group = sf[dname]
+        else:
+            break
+    if rate == 0.0:
+        raise ValueError(f"invalid keys {', '.join(samplekey)} and {', '.join(intervalkey)} and {', '.join(timekey)} for requesting sampling rate, interval, or sampling times! Available attributes in hdf5 file: {', '.join(lower_keys)}, available datasets: {', '.join(datasets)}")
+    # get amplitude:
+    for akey in amplkey:
+        if akey in lower_keys:
+            amax = float(group.attrs[lower_keys[akey]])
+            break
+    # get unit:
+    for ukey in unitkey:
+        if ukey in lower_keys:
+            unit = group.attrs[lower_keys[ukey]]
+            break
+    return sf, dname, raw_data, rate, unit, amax
+
+
 def load_hdf5(filepath, datakey=None,
               samplekey=default_container_samplekeys,
               intervalkey=default_container_intervalkeys,
               timekey=None,
               amplkey=default_container_amplkeys,
               unitkey=default_container_unitkeys,
-              amax=1.0, unit='a.u.'):
+              amax=None, unit='a.u.'):
     """Load data from a hdf5 file.
 
     Parameters
@@ -1302,129 +1483,38 @@ def load_hdf5(filepath, datakey=None,
     ------
     ImportError
         The h5py module is not installed.
+    FileNotFoundError:
+        Invalid or non existing hdf5 files.
     ValueError:
         Invalid key requested.
     """
-    if not have_h5py:
-        raise ImportError
-    
-    # load data:
-    with h5py.File(filepath, 'r') as sf:
-        # get list of all dataset names:
-        datasets = []
-        datakeys = []
-        
-        def collect(name):
-            if isinstance(sf[name], h5py.Dataset):
-                datasets.append(name)
-                datakeys.append(name.lower().split('/'))
-
-        sf.visit(collect)
-        # get data array:
-        raw_data = np.array([])
-        data_name = None
-        if datakey:
-            # try data keys:
-            if not isinstance(datakey, (list, tuple, np.ndarray)):
-                datakey = (datakey,)
-            for dkey in datakey:
-                for fkey, fname in zip(datakeys, datasets):
-                    if dkey in fkey or dkey == fname.lower():
-                        raw_data = sf[fname][:]
-                        data_name = fname
-                        break
-            if len(raw_data) == 0:
-                raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available datasets in hdf5 file: {', '.join(datasets)}")
-        else:
-            # find largest 2D array:
-            dsizes = []
-            for d in datasets:
-                if 1 <= len(sf[d].shape) <= 2 and \
-                   np.issubdtype(df[d].dtype, np.number) and \
-                   (sf[d].ndim >= 2 or np.any(np.diff(sf[d]) <= 0)):
-                    dsizes.append(np.max(sf[d].shape))
-                else:
-                    dsizes.append(0)
-            data_name = datasets[np.argmax(dsizes)]
-            raw_data = sf[data_name][:]
-        if len(raw_data) == 0:
-            raise ValueError('no data found in container')
-        # make 2D:
-        if len(raw_data.shape) == 1:
-            raw_data = raw_data.reshape(-1, 1)
-        # transpose if necessary:
-        if np.argmax(raw_data.shape) > 0:
-            raw_data = raw_data.T
-        # get samplerate:
-        dname = data_name
-        lower_keys = []
-        rate = 0.0
-        while rate == 0.0:
-            lower_keys = {k.lower():k for k in sf[dname].attrs}
-            for skey in samplekey:
-                if skey in lower_keys:
-                    rate = float(sf[dname].attrs[lower_keys[skey]])
-                    break
-            for ikey in intervalkey:
-                if ikey in lower_keys:
-                    rate = 1/float(sf[dname].attrs[lower_keys[ikey]])
-                    break
-            hnames = dname.split('/')
-            if len(hnames) > 1:
-                dname = '/'.join(hnames[:-1])
-            else:
-                break
-        if rate == 0.0:
-            # try time keys:
-            if timekey is None:
-                for d in datasets:
-                    if d != data_name and \
-                       sf[d].ndim == 1 and sf[d].shape[0] == len(raw_data) and \
-                       np.issubdtype(sf[d].dtype, np.number) and \
-                       np.all(np.diff(sf[d]) > 0):
-                        time = sf[d]
-                        rate = 1.0/(time[1] - time[0])
-                        break
-                timekey = ('',)
-            else:
-                if not isinstance(timekey, (list, tuple, np.ndarray)):
-                    timekey = (timekey,)
-                for tkey in timekey:
-                    for fkey, fname in zip(datakeys, datasets):
-                        if tkey in fkey or tkey == fname.lower():
-                            time = sf[fname][:]
-                            rate = 1.0/(time[1] - time[0])
-                            break
-            if rate == 0.0:
-                raise ValueError(f"invalid key(s) {', '.join(timekey)} for requesting time arrays! Available datasets in hdf5 file: {', '.join(datasets)}")
-        if rate == 0.0:
-            raise ValueError(f"invalid keys {', '.join(samplekey)} and {', '.join(intervalkey)} and {', '.join(timekey)} for requesting sampling rate, interval, or sampling times! Available attributes in container: {', '.join(lower_keys)}")
-        # get amplitude:
-        if not isinstance(amplkey, (list, tuple, np.ndarray)):
-            amplkey = (amplkey,)
-        for akey in amplkey:
-            if akey in lower_keys:
-                amax = float(sf[dname].attrs[lower_keys[akey]])
-                break
-        # get unit:
-        if not isinstance(unitkey, (list, tuple, np.ndarray)):
-            unitkey = (unitkey,)
-        for ukey in unitkey:
-            if ukey in lower_keys:
-                unit = sf[dname].attrs[lower_keys[ukey]]
-                break
-        # recode:
-        if raw_data.dtype == np.dtype('int16'):
-            data = raw_data.astype('float32')
-            data *= amax/2**15
-        elif raw_data.dtype == np.dtype('int32'):
-            data = raw_data.astype(float)
-            data *= amax/2**31
-        elif raw_data.dtype == np.dtype('int64'):
-            data = raw_data.astype(float)
-            data *= amax/2**63
-        else:
-            data = raw_data
+    sf, dname, raw_data, rate, unit, amax = \
+        extract_hdf5_data(filepath, datakey, samplekey, intervalkey,
+                          timekey, amplkey, unitkey, amax, unit)
+    raw_data = raw_data[:]
+    # make 2D:
+    if len(raw_data.shape) == 1:
+        raw_data = raw_data.reshape(-1, 1)
+    # transpose if necessary:
+    if np.argmax(raw_data.shape) > 0:
+        raw_data = raw_data.T
+    # recode:
+    if raw_data.dtype == np.dtype('int16'):
+        data = raw_data.astype('float32')
+        data *= amax/2**15
+    elif raw_data.dtype == np.dtype('int32'):
+        data = raw_data.astype(float)
+        data *= amax/2**31
+    elif raw_data.dtype == np.dtype('int64'):
+        data = raw_data.astype(float)
+        data *= amax/2**63
+    else:
+        data = raw_data
+    # maximum amplitude:
+    if amax is None:
+        a = np.max(np.abs(data[:100000]))
+        c = 10**(np.ceil(np.log10(a/10)))
+        amax = 2*np.ceil(a/c)*c
     return data, rate, unit, amax
 
 
@@ -1514,7 +1604,7 @@ def check_raw(filepath):
 
 
 def load_raw(filepath, rate=44000, channels=1, encoding='FLOAT',
-             amax=1.0, unit='a.u.'):
+             amax=None, unit='a.u.'):
     """Load data from a raw file.
 
     Raw files just contain the data and absolutely no metadata, not
@@ -1536,8 +1626,8 @@ def load_raw(filepath, rate=44000, channels=1, encoding='FLOAT',
         The encoding of the data stored in the file.
         Valid encodings are 'PCM_16', 'PCM_32', 'PCM_64', 'FLOAT', or
         'DOUBLE' or lower-case versions thereof.
-    amax: float
-        The amplitude range of the data.
+    amax: None or float
+        If specified the amplitude range of the data.
     unit: str
         The unit of the data.
 
@@ -1581,6 +1671,11 @@ def load_raw(filepath, rate=44000, channels=1, encoding='FLOAT',
         data *= amax/2**63
     else:
         data = raw_data
+    # maximum amplitude:
+    if amax is None:
+        a = np.max(np.abs(data))
+        c = 10**(np.ceil(np.log10(a/10)))
+        amax = 2*np.ceil(a/c)*c
     return data, rate, unit, amax
     
 
@@ -1893,7 +1988,7 @@ class DataLoader(AudioLoader):
     
     # relacs interface:        
     def open_relacs(self, filepath, buffersize=10.0, backsize=0.0,
-                    verbose=0, amax=1.0):
+                    verbose=0, amax=None):
         """Open relacs data files (www.relacs.net) for reading.
 
         Parameters
@@ -1922,7 +2017,7 @@ class DataLoader(AudioLoader):
         filepath = Path(filepath)
         self.trace_filepaths = relacs_trace_files(filepath)
         if len(self.trace_filepaths) == 0:
-            raise FileNotFoundError('no relacs files found')
+            raise FileNotFoundError('no relacs files found for {filepath}')
         self.sf = []
         self.frames = None
         self.rate = None
@@ -1971,9 +2066,14 @@ class DataLoader(AudioLoader):
         self.offset = 0
         self.close = self._close_relacs
         self.load_audio_buffer = self._load_buffer_relacs
-        self.basename = self._basename_relacs
+        if amax is None:
+            self.update_buffer(0, bufferframes)
+            a = np.max(np.abs(self.buffer))
+            c = 10**(np.ceil(np.log10(a/10)))
+            amax = 2*np.ceil(a/c)*c
         self.ampl_min = -amax
         self.ampl_max = +amax
+        self.basename = self._basename_relacs
         self._load_metadata = metadata_relacs
         # TODO: load markers:
         self._locs = np.zeros((0, 2), dtype=int)
@@ -2063,7 +2163,7 @@ class DataLoader(AudioLoader):
         filepath = Path(filepath)
         self.trace_filepaths = fishgrid_trace_files(filepath)
         if len(self.trace_filepaths) == 0:
-            raise FileNotFoundError(f'no fishgrid files found')
+            raise FileNotFoundError(f'no fishgrid files found for {filepath}')
         self.filepath = filepath
         self.file_paths = [self.filepath]
         self.file_indices = [0]
@@ -2178,7 +2278,6 @@ class DataLoader(AudioLoader):
             return path.parent.name
 
 
-
     # container interface:
     def open_container(self, filepath, buffersize=10.0,
                        backsize=0.0, verbose=0, datakey=None,
@@ -2192,7 +2291,7 @@ class DataLoader(AudioLoader):
                        spankey=default_container_spankeys,
                        labelkey=default_container_labelkeys,
                        descrkey=default_container_descrkeys,
-                       amax=1.0, unit='a.u.'):
+                       amax=None, unit='a.u.'):
         """Open generic container file.
 
         Supported file formats are:
@@ -2306,10 +2405,120 @@ class DataLoader(AudioLoader):
         buffer[:, :] = self.buffer[r_offset:r_offset + r_size, :]
 
 
+    # hdf5 interface:
+    def open_hdf5(self, filepath, buffersize=10.0,
+                  backsize=0.0, verbose=0, datakey=None,
+                  samplekey=default_container_samplekeys,
+                  intervalkey=default_container_intervalkeys,
+                  timekey=None,
+                  amplkey=default_container_amplkeys,
+                  unitkey=default_container_unitkeys,
+                  metadatakey=default_container_metadatakeys,
+                  poskey=default_container_poskeys,
+                  spankey=default_container_spankeys,
+                  labelkey=default_container_labelkeys,
+                  descrkey=default_container_descrkeys,
+                  amax=None, unit='a.u.'):
+        """Open hdf5 file.
+
+        Parameters
+        ----------
+        filepath: str
+            Path to a hdf5 file.
+        buffersize: float
+            Size of internal buffer in seconds.
+        backsize: float
+            Part of the buffer to be loaded before the requested start index in seconds.
+        verbose: int
+            If > 0 show detailed error/warning messages.
+        datakey: None, str, or list of str
+            Name of the variable holding the data.  If `None` take the
+            variable that is an 2D array and has the largest number of
+            elements.
+        samplekey: str or list of str
+            Name of the variable holding the sampling rate.
+        intervalkey: str or list of str
+            Name of the variable holding the sampling interval.
+            If no sampling rate is available, the sampling rate is taken as
+            one over sampling interval.
+        timekey: None, str or list of str
+            Name of the variable holding sampling times.
+            If no sampling rate is available, the sampling rate is retrieved
+            from the sampling times.
+        amplkey: str or list of str
+            Name of the variable holding the amplitude range of the data.
+        unitkey: str or list of str
+            Name of the variable holding the unit of the data.
+        metadatakey: str or list of str
+            Name of the variable holding the metadata.
+        poskey: str or list of str
+            Name of the variable holding positions of markers.
+        spankey: str or list of str
+            Name of the variable holding spans of markers.
+        labelkey: str or list of str
+            Name of the variable holding labels of markers.
+        descrkey: str or list of str
+            Name of the variable holding descriptions of markers.
+        amax: None or float
+            If specified and no amplitude range has been found in the
+            hdf5 file, then this is the amplitude range of the data.
+        unit: None or str
+            If specified and no unit has been found in the hdf5 file,
+            then return this as the unit of the data.
+
+        Raises
+        ------
+        ValueError:
+            Invalid key requested.
+        """
+        self.verbose = verbose
+        """
+        filepath = Path(filepath)
+        if self.verbose > 0:
+            print(f'open_hdf5("{filepath}")')
+        self.buffer, self.rate, self.unit, amax = \
+            extract_hdf5_data(data_dict, datakey, samplekey, intervalkey,
+                                   timekey, amplkey, unitkey, amax, unit)
+        self.filepath = filepath
+        self.file_paths = [self.filepath]
+        self.file_indices = [0]
+        self.channels = self.buffer.shape[1]
+        self.frames = self.buffer.shape[0]
+        self.shape = self.buffer.shape
+        self.ndim = self.buffer.ndim
+        self.size = self.buffer.size
+        self.encoding = self.numpy_encodings[self.buffer.dtype]
+        self.ampl_min = -amax
+        self.ampl_max = +amax
+        self.offset = 0
+        self.buffer_changed = np.zeros(self.channels, dtype=bool)
+        self.bufferframes = self.frames
+        self.backsize = 0
+        self.close = self._close_hdf5
+        self.load_audio_buffer = self._load_buffer_hdf5
+        self._metadata = extract_hdf5_metadata(data_dict, metadatakey)
+        self._load_metadata = None
+        self._locs, self._labels = extract_hdf5_markers(data_dict,
+                                                             poskey,
+                                                             spankey,
+                                                             labelkey,
+                                                             descrkey)
+        self._load_markers = None
+        """
+        
+    def _close_hdf5(self):
+        """Close hdf5. """
+        pass
+
+    def _load_buffer_hdf5(self, r_offset, r_size, buffer):
+        """Load new data from hdf5."""
+        buffer[:, :] = self.buffer[r_offset:r_offset + r_size, :]
+
+
     # raw data interface:
     def open_raw(self, filepath, buffersize=10.0, backsize=0.0,
                  verbose=0, rate=44000, channels=1, encoding='FLOAT',
-                 amax=1.0, unit='a.u.'):
+                 amax=None, unit='a.u.'):
         """Load data from a raw file.
 
         Raw files just contain the data and absolutely no metadata, not
@@ -2337,8 +2546,8 @@ class DataLoader(AudioLoader):
             The encoding of the data stored in the file.
             Valid encodings are 'PCM_16', 'PCM_32', 'PCM_64', 'FLOAT', or
             'DOUBLE' or lower-case versions thereof.
-        amax: float
-            The amplitude range of the data.
+        amax: None or float
+            If specified, the amplitude range of the data.
         unit: str
             The unit of the data.
         """
@@ -2370,14 +2579,19 @@ class DataLoader(AudioLoader):
         self.format = 'RAW'
         self.encoding = self.numpy_encodings.get(self.dtype, 'UNKNOWN')
         self.unit = unit
-        self.ampl_max = float(amax)
-        self.ampl_min = -self.ampl_max
         self.offset = 0
         self.bufferframes = int(buffersize*self.rate)
         self.backframes = int(backsize*self.rate)
         self.init_buffer()
         self.close = self._close_raw
         self.load_audio_buffer = self._load_buffer_raw
+        if amax is None:
+            self.update_buffer(0, bufferframes)
+            a = np.max(np.abs(self.buffer))
+            c = 10**(np.ceil(np.log10(a/10)))
+            amax = 2*np.ceil(a/c)*c
+        self.ampl_max = float(amax)
+        self.ampl_min = -self.ampl_max
         self._metadata = None
         self._load_metadata = None
         self._locs = None
@@ -2391,7 +2605,7 @@ class DataLoader(AudioLoader):
         self.sf = None
 
     def _load_buffer_raw(self, r_offset, r_size, buffer):
-        """Load new data from container."""
+        """Load new data from raw file."""
         if self.sf is None:
             self.sf = open(self.filepath, 'rb')
         self.sf.seek(r_offset*self.dtype.itemsize*self.channels)
@@ -2416,7 +2630,7 @@ class DataLoader(AudioLoader):
     # audioio interface:        
     def open_audioio(self, filepath, buffersize=10.0, backsize=0.0,
                      verbose=0, gainkey=default_gain_keys, sep='.',
-                     amax=None, unit='a.u.'):
+                     amax=1.0, unit='a.u.'):
         """Open an audio file.
 
         See the [audioio](https://github.com/bendalab/audioio) package
@@ -2647,7 +2861,7 @@ class DataLoader(AudioLoader):
                     del a
                     self.data_files.append(None)
             if len(self.data_files) == 0:
-                raise FileNotFoundError('input argument filepaths does not contain any valid audio file!')
+                raise FileNotFoundError(f'no valid data file in {filepaths}')
             # set startime from first file:
             if self.start_time is not None:
                 set_starttime(self._metadata, self.start_time)
