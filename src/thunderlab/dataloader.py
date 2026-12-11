@@ -1305,6 +1305,8 @@ def find_hdf5_data(sf, datakey=None):
                 if dkey in fkey or dkey == fname.lower():
                     dataname = fname
                     break
+            if dataname is not None:
+                break
         if dataname is None:
             raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available datasets in hdf5 file: {', '.join(datasets)}")
     else:
@@ -1365,8 +1367,10 @@ def extract_hdf5_data(filepath, datakey=None,
     -------
     sf: h5py.File
         The open file handle.
-    dname: str
-        Name of the hdf5 group holding the metadata.
+    dataname: str
+        Name of the hdf5 dataset holding the data.
+    datasets: list of str
+        Names of all datasets in the file.
     data: 2-D array of floats
         All data traces as an 2-D numpy array, even for single channel data.
         First dimension is time, second is channel.
@@ -1458,7 +1462,7 @@ def extract_hdf5_data(filepath, datakey=None,
         if ukey in lower_keys:
             unit = group.attrs[lower_keys[ukey]]
             break
-    return sf, dname, raw_data, rate, unit, amax
+    return sf, dataname, datasets, raw_data, rate, unit, amax
 
 
 def load_hdf5(filepath, datakey=None,
@@ -1520,7 +1524,7 @@ def load_hdf5(filepath, datakey=None,
     ValueError:
         Invalid key requested or no data found.
     """
-    sf, dname, raw_data, rate, unit, amax = \
+    sf, dataname, datasets, raw_data, rate, unit, amax = \
         extract_hdf5_data(filepath, datakey, samplekey, intervalkey,
                           timekey, amplkey, unitkey, amax, unit)
     raw_data = raw_data[:]
@@ -1614,10 +1618,101 @@ def metadata_hdf5(filepath, datakey=None):
     sf = h5py.File(filepath, 'r')
     dataname, datasets = find_hdf5_data(sf, datakey)
     if dataname is None:
-        raise ValueError('no data found in container')
+        raise ValueError('no data in hdf5 file')
     md = extract_hdf5_metadata(sf, dataname)
     sf.close()
     return md
+
+
+def extract_hdf5_markers(sf, dataname, datasets,
+                         poskey=default_container_poskeys,
+                         spankey=default_container_spankeys,
+                         labelkey=default_container_labelkeys,
+                         descrkey=default_container_descrkeys):
+    """ Extract markers from hdf5 file.
+
+    Parameters
+    ----------
+    sf: h5py.File
+        The open file handle.
+    dataname: str
+        Name of the dataset holding the data.
+    datasets: list of str
+        Names of all datasets in the hdf5 file.
+    poskey: str or list of str
+        Name of the variable holding positions of markers.
+    spankey: str or list of str
+        Name of the variable holding spans of markers.
+    labelkey: str or list of str
+        Name of the variable holding labels of markers.
+    descrkey: str or list of str
+        Name of the variable holding descriptions of markers.
+
+    Returns
+    -------
+    locs: 2-D array of ints
+        Marker positions (first column) and spans (second column)
+        for each marker (rows).
+    labels: 2-D array of string objects
+        Labels (first column) and texts (second column)
+        for each marker (rows).
+    """
+    if not isinstance(poskey, (list, tuple, np.ndarray)):
+        poskey = (poskey,)
+    if not isinstance(spankey, (list, tuple, np.ndarray)):
+        spankey = (spankey,)
+    if not isinstance(labelkey, (list, tuple, np.ndarray)):
+        labelkey = (labelkey,)
+    if not isinstance(descrkey, (list, tuple, np.ndarray)):
+        descrkey = (descrkey,)
+    datakeys = [name.lower().split('/') for name in datasets]
+    locs = np.zeros((0, 2), dtype=int)
+    found = False
+    for pkey in poskey:
+        for fkey, fname in zip(datakeys, datasets):
+            if fname != dataname and \
+               (pkey in fkey or pkey == fname.lower()) and \
+               np.issubdtype(sf[fname].dtype, int):
+                loc_data = sf[fname]
+                locs = np.zeros((len(loc_data), 2), dtype=int)
+                locs[:, 0] = loc_data
+                found = True
+                break
+        if found:
+            break
+    found = False
+    for skey in spankey:
+        for fkey, fname in zip(datakeys, datasets):
+            if fname != dataname and \
+               (skey in fkey or skey == fname.lower()) and \
+               np.issubdtype(sf[fname].dtype, int):
+                locs[:, 1] = sf[fname]
+                found = True
+                break
+        if found:
+            break
+    labels = np.zeros((0, 2), dtype=object)
+    for lkey in labelkey:
+        for fkey, fname in zip(datakeys, datasets):
+            if fname != dataname and \
+               (lkey in fkey or lkey == fname.lower()):
+                label_data = sf[fname]
+                labels = np.zeros((len(label_data), 2), dtype=object)
+                labels[:, 0] = label_data
+                found = True
+                break
+        if found:
+            break
+    for dkey in descrkey:
+        for fkey, fname in zip(datakeys, datasets):
+            if fname != dataname and \
+               (dkey in fkey or dkey == fname.lower()):
+                labels[:, 1] = sf[fname]
+                found = True
+                break
+        if found:
+            break
+    return locs, labels
 
 
 def markers_hdf5(filepath, poskey=default_container_poskeys,
@@ -1655,8 +1750,14 @@ def markers_hdf5(filepath, poskey=default_container_poskeys,
     """
     if not have_h5py:
         raise ImportError
-    
-    return np.zeros(), np.zeros()
+    sf = h5py.File(filepath, 'r')
+    dataname, datasets = find_hdf5_data(sf, datakey)
+    if dataname is None:
+        raise ValueError('no data found in hdf5 file')
+    locs, labels = extract_hdf_markers(sf, dataname, datasets, poskey,
+                                       spankey, labelkey, descrkey)
+    sf.close()
+    return locs, labels
 
     
 def check_raw(filepath):
@@ -2550,7 +2651,8 @@ class DataLoader(AudioLoader):
         filepath = Path(filepath)
         if self.verbose > 0:
             print(f'open_hdf5("{filepath}")')
-        self.sf, dname, self.dbuffer, self.rate, self.unit, amax = \
+        self.sf, dataname, datasets, \
+            self.dbuffer, self.rate, self.unit, amax = \
             extract_hdf5_data(filepath, datakey, samplekey, intervalkey,
                               timekey, amplkey, unitkey, amax, unit)
         self.filepath = filepath
@@ -2577,16 +2679,16 @@ class DataLoader(AudioLoader):
             amax = 2*np.ceil(a/c)*c
         self.ampl_min = -amax
         self.ampl_max = +amax
-        self._metadata = extract_hdf5_metadata(self.sf, dname)
+        self._metadata = extract_hdf5_metadata(self.sf, dataname)
         self._load_metadata = None
-        """
-        self._locs, self._labels = extract_hdf5_markers(sf, dname,
-                                                             poskey,
-                                                             spankey,
-                                                             labelkey,
-                                                             descrkey)
+        self._locs, self._labels = extract_hdf5_markers(self.sf,
+                                                        dataname,
+                                                        datasets,
+                                                        poskey,
+                                                        spankey,
+                                                        labelkey,
+                                                        descrkey)
         self._load_markers = None
-        """
         
     def _close_hdf5(self):
         """Close hdf5 file. """
