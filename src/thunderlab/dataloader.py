@@ -785,7 +785,7 @@ def markers_fishgrid(filepath):
 default_container_samplekeys = ['rate', 'fs', 'samplerate', 'samplingrate']
 """ Lower-case keys that specify a sampling rate in a data container. """
 
-default_container_intervalkeys = ['interval', 'sampleinterval', 'intervalo']
+default_container_intervalkeys = ['interval', 'sampleinterval', 'sampling_interval', 'intervalo']
 """ Lower-case keys that specify a sampling interval in a data container. """
 
 default_container_timekeys = ['time']
@@ -1257,7 +1257,7 @@ def check_hdf5(filepath):
         `True`, if `filepath` is a hdf5 file.
     """
     ext = Path(filepath).suffix
-    return ext.lower() in ('.h5', '.hdf5')
+    return ext.lower() in ('.h5', '.hdf5', '.nix')
 
 
 def find_hdf5_data(sf, datakey=None):
@@ -1412,6 +1412,10 @@ def extract_hdf5_data(filepath, datakey=None,
     # get samplerate:
     dname = dataname
     group = sf[dname]
+    # nix files:
+    if sf.filename[-4:].lower() == '.nix' and 'dimensions' in group.parent:
+        group = group.parent['dimensions/1']
+        dname = group.name
     lower_keys = []
     rate = 0.0
     while True:
@@ -1451,6 +1455,8 @@ def extract_hdf5_data(filepath, datakey=None,
         else:
             break
     if rate == 0.0:
+        if timekey is None:
+            timekey = ('', )
         raise ValueError(f"invalid keys {', '.join(samplekey)} and {', '.join(intervalkey)} and {', '.join(timekey)} for requesting sampling rate, interval, or sampling times! Available attributes in hdf5 file: {', '.join(lower_keys)}, available datasets: {', '.join(datasets)}")
     # get amplitude:
     for akey in amplkey:
@@ -1577,14 +1583,57 @@ def extract_hdf5_metadata(sf, dataname):
         if len(dname) == 0:
             dname = '/'
         mdict = {}
-        for key in sf[dname].attrs:
-            val = sf[dname].attrs[key]
+        group = sf[dname]
+        for key in group.attrs:
+            val = group.attrs[key]
             mdict[key] = val
         if len(mdict) > 0:
             if len(md) == 0:
                 md = mdict
             else:
                 md[datasplit[k]] = mdict
+    return md
+
+
+def extract_nix_metadata(sf, dataname):
+    """Extract metadata from nix file.
+
+    Parameters
+    ----------
+    sf: h5py.File
+        The open file handle.
+    dataname: str
+        Name of the dataset holding the data.
+
+    Returns
+    -------
+    metadata: nested dict
+        Nested dictionary with key-value pairs of the meta data.
+    """
+    md = {}
+    """
+    datasplit = dataname.split('/')
+    for k in range(len(datasplit)):
+        dname = '/'.join(datasplit[:k + 1])
+        if len(dname) == 0:
+            dname = '/'
+        if 'metadata' in sf[dname]:
+            mdict = {}
+            group = sf[dname + '/metadata']
+            # groups properties and sections
+            # each metadata is a dataset
+            # value is d[0][0] of various types
+            # unit is d.attrs['unit']
+            # key is d.attrs['name']
+            for key in group.attrs:
+                val = group.attrs[key]
+                mdict[key] = val
+            if len(mdict) > 0:
+                if len(md) == 0:
+                    md = mdict
+                else:
+                    md[datasplit[k]] = mdict
+    """
     return md
 
     
@@ -1619,7 +1668,10 @@ def metadata_hdf5(filepath, datakey=None):
     dataname, datasets = find_hdf5_data(sf, datakey)
     if dataname is None:
         raise ValueError('no data in hdf5 file')
-    md = extract_hdf5_metadata(sf, dataname)
+    if sf.filename[-4:].lower() == '.nix':
+        md = extract_nix_metadata(sf, dataname)
+    else:
+        md = extract_hdf5_metadata(sf, dataname)
     sf.close()
     return md
 
@@ -2679,7 +2731,10 @@ class DataLoader(AudioLoader):
             amax = 2*np.ceil(a/c)*c
         self.ampl_min = -amax
         self.ampl_max = +amax
-        self._metadata = extract_hdf5_metadata(self.sf, dataname)
+        if self.sf.filename[-4:].lower() == '.nix':
+            self._metadata = extract_nix_metadata(self.sf, dataname)
+        else:
+            self._metadata = extract_hdf5_metadata(self.sf, dataname)
         self._load_metadata = None
         self._locs, self._labels = extract_hdf5_markers(self.sf,
                                                         dataname,
