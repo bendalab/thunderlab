@@ -1260,6 +1260,69 @@ def check_hdf5(filepath):
     return ext.lower() in ('.h5', '.hdf5')
 
 
+def find_hdf5_data(sf, datakey=None):
+    """Find the array holding the data in a hdf5 file.
+
+    Parameters
+    ----------
+    sf: h5py.File
+        The open file handle.
+    datakey: None, str, or list of str
+        Name of the dataset holding the data.  If `None` take the
+        dataset that is an 2D array and has the largest number of
+        elements.
+    
+    Returns
+    -------
+    dataname: str
+        Name of the hdf5 dataset holding the data.
+    datasets: list of str
+        Names of all datasets in the file.
+
+    Raises
+    ------
+    ValueError:
+        Invalid key requested or no data found.
+    """
+    # get list of all dataset names:
+    datasets = []
+    datakeys = []
+
+    def collect(name):
+        if isinstance(sf[name], h5py.Dataset):
+            datasets.append(name)
+            datakeys.append(name.lower().split('/'))
+
+    sf.visit(collect)
+    # find data array:
+    dataname = None
+    if datakey:
+        if not isinstance(datakey, (list, tuple, np.ndarray)):
+            datakey = (datakey,)
+        # try data keys:
+        for dkey in datakey:
+            for fkey, fname in zip(datakeys, datasets):
+                if dkey in fkey or dkey == fname.lower():
+                    dataname = fname
+                    break
+        if dataname is None:
+            raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available datasets in hdf5 file: {', '.join(datasets)}")
+    else:
+        # find largest 2D array:
+        dsizes = []
+        for d in datasets:
+            if 1 <= len(sf[d].shape) <= 2 and \
+               np.issubdtype(sf[d].dtype, np.number) and \
+               (sf[d].ndim >= 2 or np.any(np.diff(sf[d][:100000]) <= 0)):
+                dsizes.append(np.max(sf[d].shape))
+            else:
+                dsizes.append(0)
+        dataname = datasets[np.argmax(dsizes)]
+        if dataname is None:
+            raise ValueError(f"No appropriate dataset found! Available datasets in hdf5 file: {', '.join(datasets)}")
+    return dataname, datasets
+
+        
 def extract_hdf5_data(filepath, datakey=None,
                       samplekey=default_container_samplekeys,
                       intervalkey=default_container_intervalkeys,
@@ -1300,6 +1363,10 @@ def extract_hdf5_data(filepath, datakey=None,
 
     Returns
     -------
+    sf: h5py.File
+        The open file handle.
+    dname: str
+        Name of the hdf5 group holding the metadata.
     data: 2-D array of floats
         All data traces as an 2-D numpy array, even for single channel data.
         First dimension is time, second is channel.
@@ -1317,7 +1384,7 @@ def extract_hdf5_data(filepath, datakey=None,
     FileNotFoundError:
         Invalid or non existing hdf5 files.
     ValueError:
-        Invalid key requested.
+        Invalid key requested or no data found.
     """
     if not have_h5py:
         raise ImportError
@@ -1334,47 +1401,12 @@ def extract_hdf5_data(filepath, datakey=None,
         unitkey = (unitkey,)
     # load data:
     sf = h5py.File(filepath, 'r')
-    # get list of all dataset names:
-    datasets = []
-    datakeys = []
-
-    def collect(name):
-        if isinstance(sf[name], h5py.Dataset):
-            datasets.append(name)
-            datakeys.append(name.lower().split('/'))
-
-    sf.visit(collect)
-    # get data array:
-    raw_data = np.array([])
-    data_name = None
-    if datakey:
-        if not isinstance(datakey, (list, tuple, np.ndarray)):
-            datakey = (datakey,)
-        # try data keys:
-        for dkey in datakey:
-            for fkey, fname in zip(datakeys, datasets):
-                if dkey in fkey or dkey == fname.lower():
-                    raw_data = sf[fname]
-                    data_name = fname
-                    break
-        if len(raw_data) == 0:
-            raise ValueError(f"invalid key(s) {', '.join(datakey)} for requesting data! Available datasets in hdf5 file: {', '.join(datasets)}")
-    else:
-        # find largest 2D array:
-        dsizes = []
-        for d in datasets:
-            if 1 <= len(sf[d].shape) <= 2 and \
-               np.issubdtype(sf[d].dtype, np.number) and \
-               (sf[d].ndim >= 2 or np.any(np.diff(sf[d][:100000]) <= 0)):
-                dsizes.append(np.max(sf[d].shape))
-            else:
-                dsizes.append(0)
-        data_name = datasets[np.argmax(dsizes)]
-        raw_data = sf[data_name]
-    if len(raw_data) == 0:
+    dataname, datasets = find_hdf5_data(sf, datakey)
+    if dataname is None:
         raise ValueError('no data found in container')
+    raw_data = sf[dataname]
     # get samplerate:
-    dname = data_name
+    dname = dataname
     group = sf[dname]
     lower_keys = []
     rate = 0.0
@@ -1398,7 +1430,7 @@ def extract_hdf5_data(filepath, datakey=None,
                         break
             elif isinstance(group, h5py.Group):
                 for k in group:
-                    if k != data_name and \
+                    if k != dataname and \
                        isinstance(group[k], h5py.Dataset) and \
                        group[k].ndim == 1 and group[k].shape[0] == len(raw_data) and \
                        np.issubdtype(group[k].dtype, np.number) and \
@@ -1486,12 +1518,13 @@ def load_hdf5(filepath, datakey=None,
     FileNotFoundError:
         Invalid or non existing hdf5 files.
     ValueError:
-        Invalid key requested.
+        Invalid key requested or no data found.
     """
     sf, dname, raw_data, rate, unit, amax = \
         extract_hdf5_data(filepath, datakey, samplekey, intervalkey,
                           timekey, amplkey, unitkey, amax, unit)
     raw_data = raw_data[:]
+    sf.close()
     # make 2D:
     if len(raw_data.shape) == 1:
         raw_data = raw_data.reshape(-1, 1)
@@ -1518,13 +1551,50 @@ def load_hdf5(filepath, datakey=None,
     return data, rate, unit, amax
 
 
-def metadata_hdf5(filepath):
+def extract_hdf5_metadata(sf, dataname):
+    """Extract metadata from hdf5 file.
+
+    Parameters
+    ----------
+    sf: h5py.File
+        The open file handle.
+    dataname: str
+        Name of the dataset holding the data.
+
+    Returns
+    -------
+    metadata: nested dict
+        Nested dictionary with key-value pairs of the meta data.
+    """
+    md = {}
+    datasplit = dataname.split('/')
+    for k in range(len(datasplit)):
+        dname = '/'.join(datasplit[:k + 1])
+        if len(dname) == 0:
+            dname = '/'
+        mdict = {}
+        for key in sf[dname].attrs:
+            val = sf[dname].attrs[key]
+            mdict[key] = val
+        if len(mdict) > 0:
+            if len(md) == 0:
+                md = mdict
+            else:
+                md[datasplit[k]] = mdict
+    return md
+
+    
+def metadata_hdf5(filepath, datakey=None):
     """ Read meta-data of a hdf5 file.
 
     Parameters
     ----------
     filepath: str or Path
         A hdf5 file.
+    datakey: None, str, or list of str
+        Name of the dataset holding the data.  If `None` take the
+        dataset that is an 2D array and has the largest number of
+        elements.
 
     Returns
     -------
@@ -1535,11 +1605,19 @@ def metadata_hdf5(filepath):
     ------
     ImportError
         The h5py module is not installed.
+    ValueError:
+        Invalid key requested or no data found.
     """
     if not have_h5py:
         raise ImportError
-    
-    return {}
+    # find data:
+    sf = h5py.File(filepath, 'r')
+    dataname, datasets = find_hdf5_data(sf, datakey)
+    if dataname is None:
+        raise ValueError('no data found in container')
+    md = extract_hdf5_metadata(sf, dataname)
+    sf.close()
+    return md
 
 
 def markers_hdf5(filepath, poskey=default_container_poskeys,
@@ -2472,7 +2550,7 @@ class DataLoader(AudioLoader):
         filepath = Path(filepath)
         if self.verbose > 0:
             print(f'open_hdf5("{filepath}")')
-        self.sf, self.dname, self.dbuffer, self.rate, self.unit, amax = \
+        self.sf, dname, self.dbuffer, self.rate, self.unit, amax = \
             extract_hdf5_data(filepath, datakey, samplekey, intervalkey,
                               timekey, amplkey, unitkey, amax, unit)
         self.filepath = filepath
@@ -2499,10 +2577,10 @@ class DataLoader(AudioLoader):
             amax = 2*np.ceil(a/c)*c
         self.ampl_min = -amax
         self.ampl_max = +amax
-        """
-        self._metadata = extract_hdf5_metadata(data_dict, metadatakey)
+        self._metadata = extract_hdf5_metadata(self.sf, dname)
         self._load_metadata = None
-        self._locs, self._labels = extract_hdf5_markers(data_dict,
+        """
+        self._locs, self._labels = extract_hdf5_markers(sf, dname,
                                                              poskey,
                                                              spankey,
                                                              labelkey,
