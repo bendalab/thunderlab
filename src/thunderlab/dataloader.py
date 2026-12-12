@@ -1576,17 +1576,26 @@ def extract_hdf5_metadata(sf, dataname):
     metadata: nested dict
         Nested dictionary with key-value pairs of the meta data.
     """
+    def collect_metadata(group):
+        md = {}
+        if not isinstance(group, h5py.Group):
+            return md
+        for key in group.attrs:
+            val = group.attrs[key]
+            md[key] = val
+        for name in group:
+            mdict = collect_metadata(group[name])
+            if len(mdict) > 0:
+                md[name] = mdict
+        return md
+    
     md = {}
     datasplit = dataname.split('/')
     for k in range(len(datasplit)):
         dname = '/'.join(datasplit[:k + 1])
         if len(dname) == 0:
             dname = '/'
-        mdict = {}
-        group = sf[dname]
-        for key in group.attrs:
-            val = group.attrs[key]
-            mdict[key] = val
+        mdict = collect_metadata(sf[dname])
         if len(mdict) > 0:
             if len(md) == 0:
                 md = mdict
@@ -1610,30 +1619,31 @@ def extract_nix_metadata(sf, dataname):
     metadata: nested dict
         Nested dictionary with key-value pairs of the meta data.
     """
+    def collect_metadata(group):
+        md = {}
+        if 'properties' in group:
+            properties = group['properties']
+            for name in properties:
+                d = properties[name]
+                key = d.attrs['name'] if 'name' in d.attrs else name
+                val = d[0][0]
+                if type(val) is bytes:
+                    val = val.decode()
+                unit = d.attrs['unit'] if 'unit' in d.attrs else ''
+                md[key] = f'{val}{unit}' if unit else val
+        if 'sections' in group:
+            sections = group['sections']
+            for name in sections:
+                mdict = collect_metadata(sections[name])
+                if len(mdict) > 0:
+                    md[name] = mdict
+        return md
+    
     md = {}
-    """
-    datasplit = dataname.split('/')
-    for k in range(len(datasplit)):
-        dname = '/'.join(datasplit[:k + 1])
-        if len(dname) == 0:
-            dname = '/'
-        if 'metadata' in sf[dname]:
-            mdict = {}
-            group = sf[dname + '/metadata']
-            # groups properties and sections
-            # each metadata is a dataset
-            # value is d[0][0] of various types
-            # unit is d.attrs['unit']
-            # key is d.attrs['name']
-            for key in group.attrs:
-                val = group.attrs[key]
-                mdict[key] = val
-            if len(mdict) > 0:
-                if len(md) == 0:
-                    md = mdict
-                else:
-                    md[datasplit[k]] = mdict
-    """
+    block = dataname.split('/')[1]
+    mdname = '/metadata/' + block
+    if mdname in sf:
+        md = collect_metadata(sf[mdname])
     return md
 
     
