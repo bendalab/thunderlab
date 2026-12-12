@@ -43,7 +43,7 @@ try:
     import h5py
     data_modules['h5py'] = True
 except ImportError:
-    data_modules['hfpy'] = False
+    data_modules['h5py'] = False
 
 try:
     import audioio.audiowriter as aw

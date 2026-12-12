@@ -1,7 +1,8 @@
 numpy
 scipy
 scikit-learn
+h5py
 numba
 matplotlib
 pandas
-audioio>=2.6.0
+audioio>=2.9

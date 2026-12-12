@@ -9,6 +9,7 @@ dependencies = [
   "scikit-learn",
   "scipy",
   "numpy",
+  "h5py",
   "numba",
   "matplotlib",
   "audioio>=2.9"
