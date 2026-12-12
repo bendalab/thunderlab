@@ -240,6 +240,51 @@ def test_container():
     filename.unlink()
     
     
+def test_hdf5():
+    print()
+    data, rate, amax, info = generate_data()
+    locs, labels = generate_markers(len(data))
+    print('hdf5:')
+    for encoding in reversed(dw.encodings_hdf5()):
+        print(f'  encoding {encoding}:')
+        filename = dw.write_hdf5('test', data, rate, amax, 'mV', info,
+                                 locs, labels, encoding=encoding)
+        check_reading(filename, data)
+        md = dl.metadata(filename)
+        assert info == md, 'hdf5 metadata'
+        filename.unlink()
+    for rm in ['rate', 'interval', 'time']:
+        print(f'  ratemode {rm}')
+        filename = dw.write_hdf5('test', data, rate, amax, 'mV', info,
+                                 locs, labels, ratemode=rm)
+        full_data, frate, funit, famax = dl.load_data(filename)
+        assert np.all(full_data.shape == data.shape), 'hdf5 ratemode shape'
+        assert frate == rate, 'hdf5 ratemode rate'
+        filename.unlink()
+    filename = dw.write_data('test', data, rate, amax, 'mV', info,
+                             locs, labels, format='hdf5')
+    full_data, rate, unit, rmax = dl.load_data(filename)
+    tolerance = rmax*2.0**(-15)
+    assert np.all(np.abs(data - full_data)<tolerance), 'full hdf5 load failed'
+    llocs, llabels = dl.markers(filename)
+    assert np.all(locs == llocs), 'hdf5 same locs'
+    assert np.all(labels == llabels), 'hdf5 same labels'
+    with dl.DataLoader(filename) as sf:
+        llocs, llabels = sf.markers()
+        assert np.all(locs == llocs), 'hdf5 same locs'
+        assert np.all(labels == llabels), 'hdf5 same labels'
+        assert isinstance(sf.filepath, Path), 'filepath is not Path'
+        assert sf.filepath.resolve() == Path(filename).resolve(), 'invalid filepath'
+        assert len(sf.file_paths) == 1, 'invalid len of file_paths'
+        assert isinstance(sf.file_paths[0], Path), 'file_paths[0] is not Path'
+        assert sf.file_paths[0].resolve() == Path(filename).resolve(), 'invalid file_paths[0]'
+        for inx in np.random.randint(0, len(sf), 50):
+            fname, i = sf.get_file_index(inx)
+            assert fname.resolve() == Path(filename).resolve(), 'returned wrong file name'
+            assert i == inx, 'returned wrong index'
+    filename.unlink()
+
+    
 def test_relacs(remove_relacs_files):
     data, rate, amax, info = generate_data()
     dw.write_metadata_text(sys.stdout, info)

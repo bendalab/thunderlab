@@ -1453,6 +1453,8 @@ def extract_hdf5_data(filepath, datakey=None,
         hnames = dname.split('/')
         if len(hnames) > 1:
             dname = '/'.join(hnames[:-1])
+            if len(dname) == 0:
+                dname = '/'
             group = sf[dname]
         else:
             break
@@ -1600,9 +1602,13 @@ def extract_hdf5_metadata(sf, dataname):
         mdict = collect_metadata(sf[dname])
         if len(mdict) > 0:
             if len(md) == 0:
-                md = mdict
+                if len(mdict) == 1 and 'metadata' in mdict:
+                    md = mdict['metadata']
+                else:
+                    md = mdict
             else:
                 md[datasplit[k]] = mdict
+        """
         if isinstance(sf[dname], h5py.Group) and 'metadata' in sf[dname]:
             mdict = collect_metadata(sf[dname.rstrip('/') + '/metadata'])
             if len(mdict) > 0:
@@ -1611,6 +1617,7 @@ def extract_hdf5_metadata(sf, dataname):
                 else:
                     name = datasplit[k] if len(datasplit[k]) > 0 else 'metadata'
                     md[name] = mdict
+        """
     return md
 
 
@@ -1768,7 +1775,7 @@ def extract_hdf5_markers(sf, dataname, datasets,
         for fkey, fname in zip(datakeys, datasets):
             if fname != dataname and \
                (lkey in fkey or lkey == fname.lower()):
-                label_data = sf[fname]
+                label_data = [l.decode() for l in sf[fname]]
                 labels = np.zeros((len(label_data), 2), dtype=object)
                 labels[:, 0] = label_data
                 found = True
@@ -1779,7 +1786,8 @@ def extract_hdf5_markers(sf, dataname, datasets,
         for fkey, fname in zip(datakeys, datasets):
             if fname != dataname and \
                (dkey in fkey or dkey == fname.lower()):
-                labels[:, 1] = sf[fname]
+                label_data = [l.decode() for l in sf[fname]]
+                labels[:, 1] = label_data
                 found = True
                 break
         if found:
@@ -1787,7 +1795,8 @@ def extract_hdf5_markers(sf, dataname, datasets,
     return locs, labels
 
 
-def markers_hdf5(filepath, poskey=default_container_poskeys,
+def markers_hdf5(filepath, datakey=None,
+                 poskey=default_container_poskeys,
                  spankey=default_container_spankeys,
                  labelkey=default_container_labelkeys,
                  descrkey=default_container_descrkeys):
@@ -1797,6 +1806,10 @@ def markers_hdf5(filepath, poskey=default_container_poskeys,
     ----------
     filepath: str or Path
         A hdf5 file.
+    datakey: None, str, or list of str
+        Name of the dataset holding the data.  If `None` take the
+        dataset that is an 2D array and has the largest number of
+        elements.
     poskey: str or list of str
         Name of the dataset holding positions of markers.
     spankey: str or list of str
@@ -1826,8 +1839,8 @@ def markers_hdf5(filepath, poskey=default_container_poskeys,
     dataname, datasets = find_hdf5_data(sf, datakey)
     if dataname is None:
         raise ValueError('no data found in hdf5 file')
-    locs, labels = extract_hdf_markers(sf, dataname, datasets, poskey,
-                                       spankey, labelkey, descrkey)
+    locs, labels = extract_hdf5_markers(sf, dataname, datasets, poskey,
+                                        spankey, labelkey, descrkey)
     sf.close()
     return locs, labels
 

@@ -1032,25 +1032,23 @@ def write_hdf5(filepath, data, rate, amax=1.0, unit=None,
         if metadata:
             group = df.create_group('metadata')
             insert_metadata(metadata, group)
-        """
         if locs is not None and len(locs) > 0:
             if locs.ndim == 1:
-                ddict['positions'] = locs
+                df.create_dataset('positions', data=locs)
             else:
-                ddict['positions'] = locs[:,0]
+                df.create_dataset('positions', data=locs[:, 0])
                 if locs.shape[1] > 1:
-                    ddict['spans'] = locs[:,1]
+                    df.create_dataset('spans', data=locs[:, 1])
         if labels is not None and len(labels) > 0:
             if labels.ndim == 1:
                 maxc = np.max([len(l) for l in labels])
-                ddict['labels'] = labels.astype(dtype=f'U{maxc}')
+                df.create_dataset('labels', data=labels)
             else:
                 maxc = np.max([len(l) for l in labels[:,0]])
-                ddict['labels'] = labels[:,0].astype(dtype=f'U{maxc}')
+                df.create_dataset('labels', data=labels[:, 0])
                 if labels.shape[1] > 1:
                     maxc = np.max([len(l) for l in labels[:,1]])
-                    ddict['descriptions'] = labels[:,1].astype(dtype=f'U{maxc}')
-        """
+                    df.create_dataset('descriptions', data=labels[:, 1])
     return filepath
 
 
