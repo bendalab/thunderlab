@@ -27,9 +27,11 @@ on demand. `data` can be used like a read-only numpy array of floats.
 - python pickle files
 - numpy .npz files
 - matlab .mat files
+- hdf5 .h5 files
+- text files: .txt, .dat, .csv
 - audio files via [`audioio`](https://github.com/bendalab/audioio) package
+- raw binary files
 - LabView .scandat files
-- raw files
 - relacs files (https://www.relacs.net)
 - fishgrid files (https://github.com/bendalab/fishgrid)
 
@@ -1845,6 +1847,78 @@ def markers_hdf5(filepath, datakey=None,
     return locs, labels
 
     
+def check_txt(filepath):
+    """Check if file is a text file.
+
+    The following extensions are interpreted as text files:
+
+    - *.txt
+    - *.dat
+    - *.csv
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Path of the file to check.
+    
+    Returns
+    -------
+    is_text: bool
+        `True`, if `filepath` is a text file format.
+    """
+    ext = Path(filepath).suffix
+    return ext.lower() in ('.txt', '.dat', '.csv')
+
+
+def load_txt(filepath, delimiter=None, skiprows=1, amax=None, unit='a.u.'):
+    """Load data from a text file.
+
+    Text files contain in the first column the time and in all
+    following rows the signals for each channel.
+    Supported file extensions are:
+
+    - *.txt
+    - *.dat
+    - *.csv
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Path of the file to load.
+    delimiter: None or str
+        Delimiter between columns.
+    skiprows: int
+        Number of rows to be skipped (file header).
+    amax: None or float
+        If specified the amplitude range of the data.
+    unit: str
+        The unit of the data.
+
+    Returns
+    -------
+    data: 2-D array of floats
+        All data traces as an 2-D numpy array, even for single channel data.
+        First dimension is time, second is channel.
+    rate: float
+        Sampling rate of the data in Hz.
+    unit: str
+        Unit of the data.
+    amax: float
+        Maximum amplitude of data range.
+
+    """
+    raw_data = np.loadtxt(filepath, delimiter=delimiter, skiprows=skiprows)
+    time = raw_data[:, 0]
+    rate = 1.0/(time[1] - time[0])
+    data = raw_data[:, 1:]
+    # maximum amplitude:
+    if amax is None:
+        a = np.max(np.abs(data))
+        c = 10**(np.ceil(np.log10(a/10)))
+        amax = 2*np.ceil(a/c)*c
+    return data, rate, unit, amax
+    
+    
 def check_raw(filepath):
     """Check if file is a raw file.
 
@@ -2000,6 +2074,7 @@ data_loader_funcs = (
     ('fishgrid', check_fishgrid, load_fishgrid, metadata_fishgrid, markers_fishgrid),
     ('hdf5', check_hdf5, load_hdf5, metadata_hdf5, markers_hdf5),
     ('container', check_container, load_container, metadata_container, markers_container),
+    ('txt', check_txt, load_txt, None, None),
     ('raw', check_raw, load_raw, None, None),
     ('audioio', None, load_audioio, metadata_audioio, markers_audioio),
     )
@@ -2807,6 +2882,87 @@ class DataLoader(AudioLoader):
             data = raw_data
         """
 
+    # txt data interface:
+    def open_txt(self, filepath, buffersize=10.0, backsize=0.0,
+                 verbose=0, delimiter=None, skiprows=1,
+                 amax=None, unit='a.u.'):
+        """Load data from a text file.
+
+        Text files contain in the first column the time and in all
+        following rows the signals for each channel.
+        Supported file extensions are:
+
+        - *.txt
+        - *.dat
+        - *.csv
+
+        Parameters
+        ----------
+        filepath: str or Path
+            Path of the file to load.
+        buffersize: float
+            Size of internal buffer in seconds.
+        backsize: float
+            Part of the buffer to be loaded before the requested start index in seconds.
+        verbose: int
+            If > 0 show detailed error/warning messages.
+        delimiter: None or str
+            Delimiter between columns.
+        skiprows: int
+            Number of rows to be skipped (file header).
+        amax: None or float
+            If specified, the amplitude range of the data.
+        unit: str
+            The unit of the data.
+        """
+        self.dtype = float
+        self.verbose = verbose
+        self.filepath = Path(filepath)
+        self.file_paths = [self.filepath]
+        self.file_indices = [0]
+        self.sf = open(self.filepath, 'rb')
+        if self.verbose > 0:
+            print(f'open_txt("{self.filepath}")')
+        raw_data = np.loadtxt(filepath, delimiter=delimiter, skiprows=skiprows)
+        time = raw_data[:, 0]
+        self.rate = 1.0/(time[1] - time[0])
+        self.buffer = raw_data[:, 1:]
+        # maximum amplitude:
+        if amax is None:
+            a = np.max(np.abs(self.buffer))
+            c = 10**(np.ceil(np.log10(a/10)))
+            amax = 2*np.ceil(a/c)*c
+        self.ampl_max = float(amax)
+        self.ampl_min = -self.ampl_max
+        # file size:
+        self.channels = self.buffer.shape[1]
+        self.frames = self.buffer.shape[0]
+        self.shape = self.buffer.shape
+        self.ndim = self.buffer.ndim
+        self.size = self.buffer.size
+        self.format = 'TXT'
+        self.encoding = 'FLOAT'
+        self.unit = unit
+        self.offset = 0
+        self.buffer_changed = np.zeros(self.channels, dtype=bool)
+        self.bufferframes = self.frames
+        self.backsize = 0
+        self.close = self._close_txt
+        self.load_audio_buffer = self._load_buffer_txt
+        self._metadata = None
+        self._load_metadata = None
+        self._locs = None
+        self._labels = None
+        self._load_markers = None
+
+    def _close_txt(self):
+        """Close txt file. """
+        pass
+
+    def _load_buffer_txt(self, r_offset, r_size, buffer):
+        """Load new data from txt file."""
+        buffer[:, :] = self.buffer[r_offset:r_offset + r_size, :]
+
 
     # raw data interface:
     def open_raw(self, filepath, buffersize=10.0, backsize=0.0,
@@ -3286,6 +3442,7 @@ class DataLoader(AudioLoader):
             ('fishgrid', check_fishgrid, self.open_fishgrid, 1),
             ('hdf5', check_hdf5, self.open_hdf5, 1),
             ('container', check_container, self.open_container, 1),
+            ('txt', check_txt, self.open_txt, 1),
             ('raw', check_raw, self.open_raw, 1),
             ('audioio', None, self.open_audioio, 0),
             )
