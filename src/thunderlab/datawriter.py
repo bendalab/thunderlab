@@ -40,6 +40,12 @@ except ImportError:
     data_modules['scipy'] = False
 
 try:
+    import h5py
+    data_modules['h5py'] = True
+except ImportError:
+    data_modules['hfpy'] = False
+
+try:
     import audioio.audiowriter as aw
     import audioio.audiometadata as am
     from audioio import write_metadata_text, flatten_metadata
@@ -72,7 +78,9 @@ def format_from_extension(filepath):
     if not ext:
         return None
     ext = ext.upper()
-    if ext == 'SCANDAT':
+    if ext == 'H5':
+        return 'HDF5'
+    elif ext == 'SCANDAT':
         return 'RAW'
     if data_modules['audioio']:
         ext = aw.format_from_extension(filepath)
@@ -895,6 +903,157 @@ def write_mat(filepath, data, rate, amax=1.0, unit=None,
     return filepath
 
 
+def formats_hdf5():
+    """Data formats supported by hdf5 files.
+
+    Returns
+    -------
+    formats: list of str
+        List of supported file formats as strings.
+    """
+    if not data_modules['h5py']:
+        return []
+    else:
+        return ['HDF5']
+
+
+def encodings_hdf5(format=None):
+    """Encodings of the hdf5 format.
+
+    Parameters
+    ----------
+    format: str
+        The file format.
+
+    Returns
+    -------
+    encodings: list of str
+        List of supported encodings as strings.
+    """
+    if not format:
+        format = 'HDF5'
+    if format.upper() != 'HDF5':
+        return []
+    else:
+        return ['FLOAT', 'DOUBLE']
+
+
+def write_hdf5(filepath, data, rate, amax=1.0, unit=None,
+               metadata=None, locs=None, labels=None, format=None,
+               encoding=None, ratemode='rate'):
+    """Write data into hdf5 file.
+    
+    Documentation
+    -------------
+    https://www.h5py.org
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Full path and name of the file to write.
+    data: 1-D or 2-D array of floats
+        Array with the data (first index time, optional second index channel).
+        Stored under the key "data".
+    rate: float
+        Sampling rate of the data in Hertz.
+        Stored under the key "rate".
+    amax: float
+        Maximum possible amplitude of the data in `unit`.
+        Stored under the key "amax".
+    unit: str
+        Unit of the data.
+        Stored under the key "unit".
+    metadata: nested dict
+        Additional metadata saved into the mat file.
+        Stored under the key "metadata".
+    locs: None or 1-D or 2-D array of ints
+        Marker positions (first column) and spans (optional second column)
+        for each marker (rows).
+    labels: None or 2-D array of string objects
+        Labels (first column) and texts (optional second column)
+        for each marker (rows).
+    format: str or None
+        File format, only None or 'MAT' are supported.
+    encoding: str or None
+        Encoding of the data.
+    ratemode: "rate", "interval", or "time"
+        How to store timing information: "rate" stores the sampling rate,
+        "interval" stores the sampling interval, and "time" stores a full time array.
+
+    Returns
+    -------
+    filepath: Path
+        The actual file name used for writing the data.
+
+    Raises
+    ------
+    ImportError
+        The h5py package is not available.
+    ValueError
+        File format or encoding not supported.
+    """
+    def insert_metadata(metadata, group):
+        for k in metadata:
+            if isinstance(metadata[k], dict):
+                subgroup = group.create_group(k)
+                insert_metadata(metadata[k], subgroup)
+            else:
+                group.attrs[k] = metadata[k]
+        
+    if not data_modules['h5py']:
+        raise ImportError
+    if format is None:
+        format = 'HDF5'
+    if format.upper() not in formats_hdf5():
+        raise ValueError(f'file format {format} not supported by hdf5 file format')
+    filepath = Path(filepath)
+    ext = filepath.suffix
+    if len(ext) <= 1 or ext[1].upper() != 'H':
+        filepath = filepath.with_suffix('.h5')
+    if encoding is None:
+        encoding = 'DOUBLE'
+    encoding = encoding.upper()
+    if not encoding in encodings_hdf5(format):
+        raise ValueError(f'file encoding {encoding} not supported by hdf5 file format')
+    with h5py.File(filepath, 'w') as df:
+        buffer = recode_array(data, amax, encoding)
+        dset = df.create_dataset('data', data=buffer)
+        if ratemode == 'rate':
+            dset.attrs['rate'] = rate
+        elif ratemode == 'interval':
+            dset.attrs['interval'] = 1/rate
+        elif ratemode == 'time':
+            df.create_dataset('time', data=np.arange(len(data))/rate)
+        else:
+            raise ValueError('invalid ratemode')
+        dset.attrs['amax'] = amax
+        if unit:
+            dset.attrs['unit'] = unit
+        if metadata:
+            group = df.create_group('metadata')
+            insert_metadata(metadata, group)
+        """
+        if locs is not None and len(locs) > 0:
+            if locs.ndim == 1:
+                ddict['positions'] = locs
+            else:
+                ddict['positions'] = locs[:,0]
+                if locs.shape[1] > 1:
+                    ddict['spans'] = locs[:,1]
+        if labels is not None and len(labels) > 0:
+            if labels.ndim == 1:
+                maxc = np.max([len(l) for l in labels])
+                ddict['labels'] = labels.astype(dtype=f'U{maxc}')
+            else:
+                maxc = np.max([len(l) for l in labels[:,0]])
+                ddict['labels'] = labels[:,0].astype(dtype=f'U{maxc}')
+                if labels.shape[1] > 1:
+                    maxc = np.max([len(l) for l in labels[:,1]])
+                    ddict['descriptions'] = labels[:,1].astype(dtype=f'U{maxc}')
+        """
+    return filepath
+
+
 def formats_raw():
     """Data formats supported as raw formats.
 
@@ -1125,6 +1284,7 @@ data_formats_funcs = (
     ('pickle', 'pickle', formats_pickle),
     ('numpy', 'numpy', formats_numpy),
     ('matlab', 'scipy', formats_mat),
+    ('hdf5', 'h5py', formats_hdf5),
     ('raw', None, formats_raw),
     ('audio', 'audioio', formats_audioio)
     )
@@ -1156,6 +1316,7 @@ data_encodings_funcs = (
     ('pickle', encodings_pickle),
     ('numpy', encodings_numpy),
     ('matlab', encodings_mat),
+    ('hdf5', encodings_hdf5),
     ('raw', encodings_raw),
     ('audio', encodings_audio)
     )
@@ -1191,6 +1352,7 @@ data_writer_funcs = {
     'pickle': write_pickle,
     'numpy': write_numpy,
     'matlab':  write_mat,
+    'hdf5':  write_hdf5,
     'raw':  write_raw,
     'audio': write_audioio
     }

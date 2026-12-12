@@ -1290,6 +1290,8 @@ def find_hdf5_data(sf, datakey=None):
 
     def collect(name):
         if isinstance(sf[name], h5py.Dataset):
+            if len(name) > 0 and name[0] != '/':
+                name = '/' + name
             datasets.append(name)
             datakeys.append(name.lower().split('/'))
 
@@ -1601,6 +1603,14 @@ def extract_hdf5_metadata(sf, dataname):
                 md = mdict
             else:
                 md[datasplit[k]] = mdict
+        if isinstance(sf[dname], h5py.Group) and 'metadata' in sf[dname]:
+            mdict = collect_metadata(sf[dname.rstrip('/') + '/metadata'])
+            if len(mdict) > 0:
+                if len(md) == 0:
+                    md = mdict
+                else:
+                    name = datasplit[k] if len(datasplit[k]) > 0 else 'metadata'
+                    md[name] = mdict
     return md
 
 
@@ -1638,9 +1648,9 @@ def extract_nix_metadata(sf, dataname):
                 if len(mdict) > 0:
                     md[name] = mdict
         return md
-    
+
     md = {}
-    block = dataname.split('/')[1]
+    block = dataname.split('/')[2]
     mdname = '/metadata/' + block
     if mdname in sf:
         md = collect_metadata(sf[mdname])
@@ -2721,9 +2731,9 @@ class DataLoader(AudioLoader):
         self.file_paths = [self.filepath]
         self.file_indices = [0]
         self.onedim = self.dbuffer.ndim == 1
-        self.chancol = np.argmin(raw_data.shape) if not self.onedim else None
+        self.chancol = None if self.onedim else np.argmin(self.dbuffer.shape)
         self.channels = 1 if self.onedim else self.dbuffer.shape[self.chancol]
-        self.frames = self.dbuffer.shape[1] if self.chancol == 1 else self.dbuffer.shape[0]
+        self.frames = self.dbuffer.shape[1] if self.chancol == 0 else self.dbuffer.shape[0]
         self.shape = (self.frames, self.channels)
         self.ndim = 2
         self.size = self.dbuffer.size
@@ -3016,7 +3026,7 @@ class DataLoader(AudioLoader):
         if not isinstance(filepaths, (list, tuple, np.ndarray)):
             raise TypeError('input argument filepaths is not a sequence!')
         if len(filepaths) == 0:
-            raise ValueError('input argument filepaths is empy sequence!')
+            raise ValueError('input argument filepaths is empty sequence!')
         self.buffersize = buffersize
         self.backsize = backsize
         self.filepath = None
