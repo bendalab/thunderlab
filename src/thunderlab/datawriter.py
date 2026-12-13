@@ -1140,7 +1140,7 @@ def write_txt(filepath, data, rate, amax=1.0, unit=None,
     if len(ext) <= 1:
         filepath = filepath.with_suffix('.txt')
     if encoding is None:
-        encoding = 'DOUBLE'
+        encoding = 'FLOAT'
     encoding = encoding.upper()
     if not encoding in encodings_txt(format):
         raise ValueError(f'file encoding {encoding} not supported by text file format')

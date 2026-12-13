@@ -53,6 +53,16 @@ def test_extensions():
     assert f is None
     f = dw.format_from_extension('test.pkl')
     assert f == 'PKL'
+    f = dw.format_from_extension('test.npz')
+    assert f == 'NPZ'
+    f = dw.format_from_extension('test.mat')
+    assert f == 'MAT'
+    f = dw.format_from_extension('test.csv')
+    assert f == 'CSV'
+    f = dw.format_from_extension('test.raw')
+    assert f == 'RAW'
+    f = dw.format_from_extension('test.h5')
+    assert f == 'HDF5'
 
     
 def test_main():
