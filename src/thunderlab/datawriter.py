@@ -1161,7 +1161,7 @@ def write_txt(filepath, data, rate, amax=1.0, unit=None,
     time = np.arange(data.shape[0])/rate
     timedata = np.column_stack((time, data))
     np.savetxt(filepath, timedata, delimiter=delimiter, header=header)
-    if len(metadata) > 0:
+    if metadata is not None and len(metadata) > 0:
         write_metadata_text(filepath.with_name(filepath.stem + '-metadata.yml'),
                             metadata)
     return filepath
@@ -1258,7 +1258,7 @@ def write_raw(filepath, data, rate, amax=1.0, unit=None,
     buffer = recode_array(data, amax, encoding)
     with open(filepath, 'wb') as df:
         df.write(buffer.tobytes())
-    if len(metadata) > 0:
+    if metadata is not None and len(metadata) > 0:
         write_metadata_text(filepath.with_name(filepath.stem + '-metadata.yml'),
                             metadata)
     return filepath
