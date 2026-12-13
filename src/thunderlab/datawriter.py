@@ -19,6 +19,7 @@ import datetime as dt
 from pathlib import Path
 from copy import deepcopy
 from audioio import find_key, add_metadata, move_metadata
+from audioio import write_metadata_text
 from audioio import get_datetime, default_gain_keys
 
 data_modules = {}
@@ -1095,6 +1096,7 @@ def write_txt(filepath, data, rate, amax=1.0, unit=None,
     """Write data into txt file.
 
     Write a colum with sampling times and additional columns for each channel.
+    Metadata are written into an accompanying yaml file. 
 
     Parameters
     ----------
@@ -1159,6 +1161,9 @@ def write_txt(filepath, data, rate, amax=1.0, unit=None,
     time = np.arange(data.shape[0])/rate
     timedata = np.column_stack((time, data))
     np.savetxt(filepath, timedata, delimiter=delimiter, header=header)
+    if len(metadata) > 0:
+        write_metadata_text(filepath.with_name(filepath.stem + '-metadata.yml'),
+                            metadata)
     return filepath
 
 
@@ -1200,6 +1205,7 @@ def write_raw(filepath, data, rate, amax=1.0, unit=None,
     """Write data into raw file.
 
     Writes just the data without sampling rate, metadata and markers.
+    Metadata are written into an accompanying yaml file. 
 
     Parameters
     ----------
@@ -1252,6 +1258,9 @@ def write_raw(filepath, data, rate, amax=1.0, unit=None,
     buffer = recode_array(data, amax, encoding)
     with open(filepath, 'wb') as df:
         df.write(buffer.tobytes())
+    if len(metadata) > 0:
+        write_metadata_text(filepath.with_name(filepath.stem + '-metadata.yml'),
+                            metadata)
     return filepath
 
 

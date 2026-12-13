@@ -1075,12 +1075,14 @@ def load_container(filepath, datakey=None,
                                   timekey, amplkey, unitkey, amax, unit)
 
 
-def extract_container_metadata(data_dict,
+def extract_container_metadata(filepath, data_dict,
                                metadatakey=default_container_metadatakeys):
     """ Extract metadata from dictionary loaded from a container file or accompanying text file.
 
     Parameters
     ----------
+    filepath: str or Path
+        Path of the file to load.
     data_dict: dict
         Dictionary of the data items contained in the container.
     metadatakey: str or list of str
@@ -1142,7 +1144,7 @@ def metadata_container(filepath, metadatakey=default_container_metadatakeys):
     elif ext == '.mat':
         from scipy.io import loadmat
         data_dict = loadmat(filepath, squeeze_me=True)
-    md = extract_container_metadata(data_dict, metadatakey)
+    md = extract_container_metadata(filepath, data_dict, metadatakey)
     return md
 
 
@@ -1945,6 +1947,10 @@ def metadata_txt(filepath):
         Nested dictionary with key-value pairs of the meta data.
     """
     md = load_extra_metadata(filepath, True)
+    if len(md) == 1:
+        md = md[next(iter(md))]
+        if 'Metadata file' in md:
+            del md['Metadata file']
     return md
 
     
@@ -2060,6 +2066,10 @@ def metadata_raw(filepath):
         Nested dictionary with key-value pairs of the meta data.
     """
     md = load_extra_metadata(filepath, True)
+    if len(md) == 1:
+        md = md[next(iter(md))]
+        if 'Metadata file' in md:
+            del md['Metadata file']
     return md
 
 
@@ -2772,7 +2782,8 @@ class DataLoader(AudioLoader):
         self.backsize = 0
         self.close = self._close_container
         self.load_audio_buffer = self._load_buffer_container
-        self._metadata = extract_container_metadata(data_dict, metadatakey)
+        self._metadata = extract_container_metadata(filepath, data_dict,
+                                                    metadatakey)
         self._load_metadata = None
         self._locs, self._labels = extract_container_markers(data_dict,
                                                              poskey,

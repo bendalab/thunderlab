@@ -344,6 +344,8 @@ def test_txt():
         filename = dw.write_txt('test', data, rate, amax, 'mV', info,
                                 locs, labels, format=fmt)
         check_reading(filename, data)
+        md = dl.metadata(filename)
+        assert info == md, 'txt metadata'
         filename.unlink()
     filename = dw.write_data('test', data, rate, amax, 'mV', info,
                              locs, labels, format='txt')
@@ -360,7 +362,8 @@ def test_txt():
             fname, i = sf.get_file_index(inx)
             assert fname.resolve() == Path(filename).resolve(), 'returned wrong file name'
             assert i == inx, 'returned wrong index'
-    filename.unlink()
+    for fn in filename.parent.glob(filename.stem + '*.*'):
+        fn.unlink()
 
     
 def test_raw():
@@ -379,6 +382,11 @@ def test_raw():
                                 locs, labels, encoding=encoding)
         check_reading(filename, data, rate=rate, channels=data.shape[1],
                       encoding=encoding, amax=amax)
+        md = dl.metadata(filename)
+        from audioio import print_metadata
+        print_metadata(info)
+        print_metadata(md)
+        assert info == md, 'raw metadata'
         filename.unlink()
     filename = dw.write_data('test', data, rate, amax, 'mV', info,
                              locs, labels, format='raw', encoding='PCM_16')
@@ -398,7 +406,8 @@ def test_raw():
             fname, i = sf.get_file_index(inx)
             assert fname.resolve() == Path(filename).resolve(), 'returned wrong file name'
             assert i == inx, 'returned wrong index'
-    filename.unlink()
+    for fn in filename.parent.glob(filename.stem + '*.*'):
+        fn.unlink()
 
     
 def test_audioio():
