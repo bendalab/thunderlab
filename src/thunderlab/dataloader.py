@@ -39,7 +39,8 @@ on demand. `data` can be used like a read-only numpy array of floats.
 ## Metadata
 
 Many file formats allow to store metadata that further describe the
-stored time series data. We handle them as nested dictionary of key-value
+stored time series data. Or metadata are store in an additional
+yml, txt, or dat file. We handle them as nested dictionary of key-value
 pairs. Load them with the `metadata()` function:
 ```
 metadata = metadata('data/file.mat')
@@ -84,7 +85,8 @@ except ImportError:
 from pathlib import Path
 from datetime import timedelta
 
-from audioio import load_audio, AudioLoader, unflatten_metadata
+from audioio import load_audio, AudioLoader
+from audioio import unflatten_metadata, load_extra_metadata
 from audioio import get_number_unit, get_number, get_int, get_bool, get_gain
 from audioio import default_starttime_keys, default_gain_keys
 from audioio import get_datetime, flatten_metadata, add_metadata, set_starttime
@@ -1075,7 +1077,7 @@ def load_container(filepath, datakey=None,
 
 def extract_container_metadata(data_dict,
                                metadatakey=default_container_metadatakeys):
-    """ Extract metadata from dictionary loaded from a container file.
+    """ Extract metadata from dictionary loaded from a container file or accompanying text file.
 
     Parameters
     ----------
@@ -1108,11 +1110,14 @@ def extract_container_metadata(data_dict,
                 metadata[dkey[len(mkey):]] = v
         if len(metadata) > 0:
             return unflatten_metadata(metadata, sep='__')
+    emd = load_extra_metadata(filepath, True)
+    if len(emd) > 0:
+        metadata.update(**emd)
     return metadata
 
 
 def metadata_container(filepath, metadatakey=default_container_metadatakeys):
-    """ Read meta-data of a container file.
+    """ Read meta-data of a container or accompanying text file.
 
     Parameters
     ----------
@@ -1137,7 +1142,8 @@ def metadata_container(filepath, metadatakey=default_container_metadatakeys):
     elif ext == '.mat':
         from scipy.io import loadmat
         data_dict = loadmat(filepath, squeeze_me=True)
-    return extract_container_metadata(data_dict, metadatakey)
+    md = extract_container_metadata(data_dict, metadatakey)
+    return md
 
 
 def extract_container_markers(data_dict, poskey=default_container_poskeys,
@@ -1568,7 +1574,7 @@ def load_hdf5(filepath, datakey=None,
 
 
 def extract_hdf5_metadata(sf, dataname):
-    """Extract metadata from hdf5 file.
+    """Extract metadata from hdf5 file or accompanying text file.
 
     Parameters
     ----------
@@ -1610,21 +1616,14 @@ def extract_hdf5_metadata(sf, dataname):
                     md = mdict
             else:
                 md[datasplit[k]] = mdict
-        """
-        if isinstance(sf[dname], h5py.Group) and 'metadata' in sf[dname]:
-            mdict = collect_metadata(sf[dname.rstrip('/') + '/metadata'])
-            if len(mdict) > 0:
-                if len(md) == 0:
-                    md = mdict
-                else:
-                    name = datasplit[k] if len(datasplit[k]) > 0 else 'metadata'
-                    md[name] = mdict
-        """
+    emd = load_extra_metadata(sf.filename, True)
+    if len(emd) > 0:
+        md.update(**emd)
     return md
 
 
 def extract_nix_metadata(sf, dataname):
-    """Extract metadata from nix file.
+    """Extract metadata from nix file or accompanying text file.
 
     Parameters
     ----------
@@ -1663,11 +1662,14 @@ def extract_nix_metadata(sf, dataname):
     mdname = '/metadata/' + block
     if mdname in sf:
         md = collect_metadata(sf[mdname])
+    emd = load_extra_metadata(sf.filename, True)
+    if len(emd) > 0:
+        md.update(**emd)
     return md
 
     
 def metadata_hdf5(filepath, datakey=None):
-    """ Read meta-data of a hdf5 file.
+    """ Read meta-data of a hdf5 file or accompanying text file.
 
     Parameters
     ----------
@@ -1846,7 +1848,7 @@ def markers_hdf5(filepath, datakey=None,
     sf.close()
     return locs, labels
 
-    
+                
 def check_txt(filepath):
     """Check if file is a text file.
 
@@ -1928,6 +1930,23 @@ def load_txt(filepath, delimiter=None, skiprows=1, amax=None, unit='a.u.'):
         amax = 2*np.ceil(a/c)*c
     return data, rate, unit, amax
     
+    
+def metadata_txt(filepath):
+    """ Read meta-data from an accompanying text file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        A text file.
+
+    Returns
+    -------
+    metadata: nested dict
+        Nested dictionary with key-value pairs of the meta data.
+    """
+    md = load_extra_metadata(filepath, True)
+    return md
+
     
 def check_raw(filepath):
     """Check if file is a raw file.
@@ -2026,6 +2045,23 @@ def load_raw(filepath, rate=44000, channels=1, encoding='FLOAT',
         amax = 2*np.ceil(a/c)*c
     return data, rate, unit, amax
     
+    
+def metadata_raw(filepath):
+    """ Read meta-data from an accompanying text file.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        A raw data file.
+
+    Returns
+    -------
+    metadata: nested dict
+        Nested dictionary with key-value pairs of the meta data.
+    """
+    md = load_extra_metadata(filepath, True)
+    return md
+
 
 def load_audioio(filepath, verbose=0, gainkey=default_gain_keys, sep='.',
                  amax=1.0, unit='a.u.'):
@@ -2084,8 +2120,8 @@ data_loader_funcs = (
     ('fishgrid', check_fishgrid, load_fishgrid, metadata_fishgrid, markers_fishgrid),
     ('hdf5', check_hdf5, load_hdf5, metadata_hdf5, markers_hdf5),
     ('container', check_container, load_container, metadata_container, markers_container),
-    ('txt', check_txt, load_txt, None, None),
-    ('raw', check_raw, load_raw, None, None),
+    ('txt', check_txt, load_txt, metadata_txt, None),
+    ('raw', check_raw, load_raw, metadata_raw, None),
     ('audioio', None, load_audioio, metadata_audioio, markers_audioio),
     )
 """List of implemented load functions.
@@ -2969,7 +3005,7 @@ class DataLoader(AudioLoader):
         self.backsize = 0
         self.close = self._close_txt
         self.load_audio_buffer = self._load_buffer_txt
-        self._metadata = None
+        self._metadata = metadata_txt(self.filepath)
         self._load_metadata = None
         self._locs = None
         self._labels = None
@@ -3061,7 +3097,7 @@ class DataLoader(AudioLoader):
             amax = 2*np.ceil(a/c)*c
         self.ampl_max = float(amax)
         self.ampl_min = -self.ampl_max
-        self._metadata = None
+        self._metadata = metadata_raw(self.filepath)
         self._load_metadata = None
         self._locs = None
         self._labels = None
