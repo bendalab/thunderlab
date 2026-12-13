@@ -1886,7 +1886,7 @@ def load_txt(filepath, delimiter=None, skiprows=1, amax=None, unit='a.u.'):
     filepath: str or Path
         Path of the file to load.
     delimiter: None or str
-        Delimiter between columns.
+        Delimiter between columns, if None deduce from file.
     skiprows: int
         Number of rows to be skipped (file header).
     amax: None or float
@@ -1907,6 +1907,16 @@ def load_txt(filepath, delimiter=None, skiprows=1, amax=None, unit='a.u.'):
         Maximum amplitude of data range.
 
     """
+    if delimiter is None:
+        with open(filepath, 'r') as sf:
+            for k, line in enumerate(sf):
+                if k > skiprows:
+                    for delimiter in [';', ',', '\t', ' ']:
+                        if delimiter in line:
+                            if delimiter == ' ':
+                                delimiter = None
+                            break
+                    break
     raw_data = np.loadtxt(filepath, delimiter=delimiter, skiprows=skiprows)
     time = raw_data[:, 0]
     rate = 1.0/(time[1] - time[0])
@@ -2907,7 +2917,7 @@ class DataLoader(AudioLoader):
         verbose: int
             If > 0 show detailed error/warning messages.
         delimiter: None or str
-            Delimiter between columns.
+            Delimiter between columns, if None deduce from file.
         skiprows: int
             Number of rows to be skipped (file header).
         amax: None or float
@@ -2923,6 +2933,16 @@ class DataLoader(AudioLoader):
         self.sf = open(self.filepath, 'rb')
         if self.verbose > 0:
             print(f'open_txt("{self.filepath}")')
+        if delimiter is None:
+            with open(filepath, 'r') as sf:
+                for k, line in enumerate(sf):
+                    if k > skiprows:
+                        for delimiter in [';', ',', '\t', ' ']:
+                            if delimiter in line:
+                                if delimiter == ' ':
+                                    delimiter = None
+                                break
+                        break
         raw_data = np.loadtxt(filepath, delimiter=delimiter, skiprows=skiprows)
         time = raw_data[:, 0]
         self.rate = 1.0/(time[1] - time[0])

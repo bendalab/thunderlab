@@ -1,9 +1,14 @@
 """Writing numpy arrays of floats to data files.
 
+## general interface
+
 - `write_data()`: write data into a file.
 - `available_formats()`: supported data and audio file formats.
 - `available_encodings()`: encodings of a data file format.
 - `format_from_extension()`: deduce data file format from file extension.
+
+## helper functions
+
 - `recode_array()`: recode array of floats.
 - `insert_container_metadata()`: insert flattened metadata to data dictionary for a container file format.
 """
@@ -1052,6 +1057,111 @@ def write_hdf5(filepath, data, rate, amax=1.0, unit=None,
     return filepath
 
 
+def formats_txt():
+    """Data formats supported as txt formats.
+
+    Returns
+    -------
+    formats: list of str
+        List of supported file formats as strings.
+    """
+    return ['TXT', 'DAT', 'CSV']
+
+
+def encodings_txt(format=None):
+    """Encodings supported for txt file formats.
+
+    Parameters
+    ----------
+    format: str
+        The file format.
+
+    Returns
+    -------
+    encodings: list of str
+        List of supported encodings as strings.
+    """
+    if not format:
+        format = 'TXT'
+    if not format.upper() in formats_txt():
+        return []
+    else:
+        return ['FLOAT']
+
+
+def write_txt(filepath, data, rate, amax=1.0, unit=None,
+              metadata=None, locs=None, labels=None, format=None,
+              encoding=None):
+    """Write data into txt file.
+
+    Write a colum with sampling times and additional columns for each channel.
+
+    Parameters
+    ----------
+    filepath: str or Path
+        Full path and name of the file to write.
+    data: 1-D or 2-D array of floats
+        Array with the data (first index time, optional second index channel).
+    rate: float
+        Sampling rate of the data in Hertz.
+    amax: float
+        Maximum possible amplitude of the data in `unit`.
+    unit: str
+        Unit of the data.
+    metadata: nested dict
+        Additional metadata saved into the mat file.
+    locs: None or 1-D or 2-D array of ints
+        Marker positions (first column) and spans (optional second column)
+        for each marker (rows).
+    labels: None or 2-D array of string objects
+        Labels (first column) and texts (optional second column)
+        for each marker (rows).
+    format: str or None
+        File format, None, 'TXT', 'DAT', or 'CSV'.
+    encoding: str or None
+        Encoding of the data.
+
+    Returns
+    -------
+    filepath: Path
+        The actual file name used for writing the data.
+
+    Raises
+    ------
+    ValueError
+        File format or encoding not supported.
+    """
+    if format is None:
+        format = 'TXT'
+    if format.upper() not in formats_txt():
+        raise ValueError(f'file format {format} not supported by text file format')
+    filepath = Path(filepath)
+    ext = filepath.suffix
+    if len(ext) <= 1:
+        filepath = filepath.with_suffix('.txt')
+    if encoding is None:
+        encoding = 'DOUBLE'
+    encoding = encoding.upper()
+    if not encoding in encodings_txt(format):
+        raise ValueError(f'file encoding {encoding} not supported by text file format')
+    ext = filepath.suffix
+    delimiter = ' '
+    comments = ''
+    if ext[1].upper() == 'C':
+        delimiter = ','
+    elif ext[1].upper() == 'D':
+        delimiter = '  '
+        comments = '#'
+    us = '/' + unit if unit and unit != 'a.u.' else ''
+    header = 'time/s'
+    for c in range(data.shape[1]):
+        header += f'{delimiter}channel{c}{us}'
+    time = np.arange(data.shape[0])/rate
+    timedata = np.column_stack((time, data))
+    np.savetxt(filepath, timedata, delimiter=delimiter, header=header)
+    return filepath
+
+
 def formats_raw():
     """Data formats supported as raw formats.
 
@@ -1104,7 +1214,7 @@ def write_raw(filepath, data, rate, amax=1.0, unit=None,
     unit: str
         Unit of the data.
     metadata: nested dict
-        Additional metadata saved into the mat file.
+        Additional metadata saved into the raw file.
     locs: None or 1-D or 2-D array of ints
         Marker positions (first column) and spans (optional second column)
         for each marker (rows).
@@ -1129,7 +1239,7 @@ def write_raw(filepath, data, rate, amax=1.0, unit=None,
     if format is None:
         format = 'RAW'
     if format.upper() not in formats_raw():
-        raise ValueError(f'file format {format} not supported by matlab file format')
+        raise ValueError(f'file format {format} not supported by raw file format')
     filepath = Path(filepath)
     ext = filepath.suffix
     if len(ext) <= 1 or ext[1].upper() != 'R':
@@ -1283,6 +1393,7 @@ data_formats_funcs = (
     ('numpy', 'numpy', formats_numpy),
     ('matlab', 'scipy', formats_mat),
     ('hdf5', 'h5py', formats_hdf5),
+    ('txt', None, formats_txt),
     ('raw', None, formats_raw),
     ('audio', 'audioio', formats_audioio)
     )
@@ -1315,6 +1426,7 @@ data_encodings_funcs = (
     ('numpy', encodings_numpy),
     ('matlab', encodings_mat),
     ('hdf5', encodings_hdf5),
+    ('txt', encodings_txt),
     ('raw', encodings_raw),
     ('audio', encodings_audio)
     )
@@ -1351,6 +1463,7 @@ data_writer_funcs = {
     'numpy': write_numpy,
     'matlab':  write_mat,
     'hdf5':  write_hdf5,
+    'txt':  write_txt,
     'raw':  write_raw,
     'audio': write_audioio
     }
